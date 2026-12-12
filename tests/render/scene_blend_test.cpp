@@ -145,6 +145,35 @@ SH_TEST(scene_blend_unmatched_mesh_stands_where_the_newer_update_has_it) {
     SH_CHECK(out.prelit[0].vertices[0].x == b.prelit[0].vertices[0].x);
 }
 
+// A placed model of a map may be mirrored and sized: both stay in the blended matrix, at rest and while it turns.
+SH_TEST(scene_blend_keeps_the_mirror_and_the_size_of_an_object) {
+    sc::Frame a = frame_with_mesh(camera_at(0, 0, 0, 0.0), 100);
+    sc::Frame b = frame_with_mesh(camera_at(0, 0, 0, 0.0), 100);
+    const auto mesh = std::make_shared<const sc::CellMesh>();
+    const auto placed = [&](double yaw, double size) {
+        sc::ObjectRef o;
+        o.mesh = mesh;
+        o.rot = camera_at(0, 0, 0, yaw).rot;
+        for (std::size_t r = 0; r < 3; ++r) {
+            for (std::size_t c = 0; c < 3; ++c) o.rot[r * 3 + c] *= size * (c == 0 ? -1.0 : 1.0);
+        }
+        return o;
+    };
+    a.objects.push_back(placed(1.9, 2.0));
+    b.objects.push_back(placed(1.9, 2.0));
+    sc::Frame out;
+    sc::blend_frames(a, b, 0.5, out);
+    for (std::size_t i = 0; i < 9; ++i) SH_CHECK(near(out.objects[0].rot[i], b.objects[0].rot[i], 1e-6));
+    b.objects[0] = placed(2.3, 2.0);
+    sc::blend_frames(a, b, 0.5, out);
+    const sc::ObjectRef half = placed(2.1, 2.0);
+    for (std::size_t i = 0; i < 9; ++i) SH_CHECK(near(out.objects[0].rot[i], half.rot[i], 1e-4));
+    // A mirror switched on between two updates is a cut.
+    b.objects[0].rot = camera_at(0, 0, 0, 1.9).rot;
+    sc::blend_frames(a, b, 0.5, out);
+    for (std::size_t i = 0; i < 9; ++i) SH_CHECK(out.objects[0].rot[i] == b.objects[0].rot[i]);
+}
+
 SH_TEST(scene_blend_objects_and_beam) {
     sc::Frame a = frame_with_mesh(camera_at(0, 0, 0, 0.0), 100);
     sc::Frame b = frame_with_mesh(camera_at(0, 0, 0, 0.0), 100);

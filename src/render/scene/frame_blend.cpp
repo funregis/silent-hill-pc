@@ -84,6 +84,36 @@ Mat3 blend_rotation(const Mat3& a, const Mat3& b, double t) {
     return matrix_of(q);
 }
 
+// A world object's matrix may carry a size and a mirror (a placed model of a map), which a quaternion cannot: the
+// turn is what is left when both are taken out of the columns, and they are put back after the blend.
+struct Shape {
+    Mat3 turn{};
+    Vec3 size{};
+    bool mirrored = false;
+    bool plain = true;  // a rotation as the game rounds it: blended as it always was
+};
+
+Shape shape_of(const Mat3& m) {
+    Shape s;
+    const double det =
+        m[0] * (m[4] * m[8] - m[5] * m[7]) - m[1] * (m[3] * m[8] - m[5] * m[6]) + m[2] * (m[3] * m[7] - m[4] * m[6]);
+    s.mirrored = det < 0;
+    for (std::size_t c = 0; c < 3; ++c) {
+        s.size[c] = std::sqrt(m[c] * m[c] + m[3 + c] * m[3 + c] + m[6 + c] * m[6 + c]);
+        if (std::fabs(s.size[c] - 1.0) > 1e-3) s.plain = false;
+    }
+    if (s.mirrored) s.plain = false;
+    if (s.plain) {
+        s.turn = m;
+        return s;
+    }
+    for (std::size_t c = 0; c < 3; ++c) {
+        const double k = (s.size[c] > 1e-12 ? 1.0 / s.size[c] : 0.0) * (s.mirrored && c == 0 ? -1.0 : 1.0);
+        for (std::size_t r = 0; r < 3; ++r) s.turn[r * 3 + c] = m[r * 3 + c] * k;
+    }
+    return s;
+}
+
 // View space back to the world. A camera the game rounded (each element of its rotation to 1/4096) is not a pure
 // rotation, and its transpose puts a point as far off as the rounding times the point's distance from the world's
 // origin: centimetres on most maps, by another amount whenever the camera turns. So the rotation is inverted.
@@ -227,10 +257,17 @@ void blend_frames(const Frame& from, const Frame& to, double t, Frame& out, cons
     for (std::size_t i = 0; i < out.objects.size() && i < from.objects.size(); ++i) {
         const ObjectRef& older = from.objects[i];
         const ObjectRef& newer = to.objects[i];
-        if (older.mesh != newer.mesh || distance(older.trans, newer.trans) > limits.mesh_move ||
-            turn_cos(older.rot, newer.rot) < limits.object_turn_cos)
-            continue;
-        out.objects[i].rot = blend_rotation(older.rot, newer.rot, t);
+        if (older.mesh != newer.mesh || distance(older.trans, newer.trans) > limits.mesh_move) continue;
+        const Shape a = shape_of(older.rot), b = shape_of(newer.rot);
+        if (a.mirrored != b.mirrored || turn_cos(a.turn, b.turn) < limits.object_turn_cos) continue;
+        Mat3 rot = blend_rotation(a.turn, b.turn, t);
+        if (!a.plain || !b.plain) {
+            for (std::size_t c = 0; c < 3; ++c) {
+                const double size = (a.size[c] + (b.size[c] - a.size[c]) * t) * (a.mirrored && c == 0 ? -1.0 : 1.0);
+                for (std::size_t r = 0; r < 3; ++r) rot[r * 3 + c] *= size;
+            }
+        }
+        out.objects[i].rot = rot;
         out.objects[i].trans = lerp(older.trans, newer.trans, t);
     }
 }
