@@ -236,7 +236,6 @@ void Session::attach_world() {
     l.event_gate = &Session::gate_event;
     l.draw_partners = &Session::draw_partners;
     l.keep_world_running = [] { return true; };
-    l.world_held = &Session::world_held_hook;
     l.player_died = &Session::player_died;
     l.map_markers = &Session::map_markers;
     l.player_hidden = &Session::player_hidden;
@@ -255,6 +254,7 @@ void Session::attach_world() {
     l.load_drops = &Session::load_drops_hook;
     l.scene_skip = &Session::scene_skip_hook;
     l.player_sound = &Session::player_sound_hook;
+    l.door_opened = &Session::door_opened_hook;
     l.player_flash = &Session::player_flash_hook;
     l.player_bullet_mark = &Session::player_bullet_mark_hook;
     l.player_strike = &Session::player_strike_hook;
@@ -325,7 +325,6 @@ void Session::detach_world() {
     l.event_gate = nullptr;
     l.draw_partners = nullptr;
     l.keep_world_running = nullptr;
-    l.world_held = nullptr;
     l.player_died = nullptr;
     l.map_markers = nullptr;
     l.player_hidden = nullptr;
@@ -347,6 +346,7 @@ void Session::detach_world() {
     l.scene_skip = nullptr;
     l.new_game_flags = nullptr;
     l.player_sound = nullptr;
+    l.door_opened = nullptr;
     l.player_flash = nullptr;
     l.player_bullet_mark = nullptr;
     l.player_strike = nullptr;
@@ -373,7 +373,8 @@ std::string Session::local_map() const {
 // ---- each frame of play -------------------------------------------------------------------------------------------
 
 void Session::world_frame(std::uint64_t now) {
-    // The host is silent (host_wait_frame): his world is the shared one, so this one waits for him, held.
+    // The host is silent (host_wait_frame): this game plays on alone, its own player only, and the shared world (the
+    // partners, the host's monsters, the events) stands until he is heard again.
     if (host_lost_ms_ != 0) return;
     const sh::coop::Rules& r = rules();
     const std::uint32_t t = tick();
@@ -3552,6 +3553,21 @@ void Session::draw_overlay() {
 
 namespace {
 
+// A microphone, `size` high with its top left at x, y: the capsule, the holder round it, the stand and its foot.
+void mic_mark(float x, float y, float size, const sh::overlay::Color& c) {
+    sh::overlay::Overlay& o = sh::overlay::overlay();
+    constexpr auto kPicture = sh::overlay::Space::Picture;
+    const float u = size / 8.f;
+    const float w = std::max(1.f, u * 0.7f);
+    o.rect(kPicture, {x + 2.f * u, y + 0.5f * u, 2.f * u, 4.f * u}, c);
+    o.line(kPicture, x + 1.f * u, y + 3.f * u, x + 1.f * u, y + 4.5f * u, w, c);
+    o.line(kPicture, x + 5.f * u, y + 3.f * u, x + 5.f * u, y + 4.5f * u, w, c);
+    o.line(kPicture, x + 1.f * u, y + 4.5f * u, x + 3.f * u, y + 5.8f * u, w, c);
+    o.line(kPicture, x + 5.f * u, y + 4.5f * u, x + 3.f * u, y + 5.8f * u, w, c);
+    o.line(kPicture, x + 3.f * u, y + 5.8f * u, x + 3.f * u, y + 7.2f * u, w, c);
+    o.line(kPicture, x + 1.5f * u, y + 7.4f * u, x + 4.5f * u, y + 7.4f * u, w, c);
+}
+
 // A text of the interface with a player's name in it.
 std::string with_name(const char* key, const std::string& name) {
     std::string line = sh::i18n::ui_text(key);
@@ -3598,27 +3614,28 @@ void Session::overlay() {
         return top;
     };
     constexpr std::uint64_t kNoticeShownMs = 4000;
-    // The host is silent and the world waits: said in the middle of the screen, over whatever is shown, with the
-    // seconds left before the game goes back to the title.
+    // The host is silent: this game plays on, and a band at the top says so with the seconds left before it goes back
+    // to the title; it takes no input and leaves the middle of the screen free.
     if (host_lost_ms_ != 0 && static_cast<int>(gs::game_state()) > static_cast<int>(gs::GameState::MainMenu)) {
         std::string line = sh::i18n::ui_text("ui.coop.host_lost");
         if (const std::size_t at = line.find("{seconds}"); at != std::string::npos) {
             line.replace(at, 9, std::to_string(host_seconds_left_));
         }
-        const float size = px * 1.1f;
-        const std::size_t rows = std::max<std::size_t>(1, sh::hud::overlay_text().wrap(line, size, w * 0.9f).size());
-        const float top = h * 0.42f;
+        const float size = px * 0.8f;
+        const float width = std::min(w * 0.6f, sh::hud::overlay_text().measure(line, size).width + size * 2.f);
+        std::vector<std::string> lines = sh::hud::overlay_text().wrap(line, size, width - size);
+        if (lines.empty()) lines.push_back(line);
+        float top = px * 0.5f;
         o.rect(sh::overlay::Space::Picture,
-               {0.f, top - size * 0.5f, w, size * (1.2f * static_cast<float>(rows) + 0.8f)}, {0.f, 0.f, 0.f, 0.6f});
-        centred(line, size, top, {0.95f, 0.9f, 0.75f, 1.f});
+               {(w - width) * 0.5f, top - size * 0.3f, width, size * (1.2f * static_cast<float>(lines.size()) + 0.6f)},
+               {0.f, 0.f, 0.f, 0.55f});
+        for (const std::string& l : lines) {
+            sh::hud::overlay_text().draw(l, size, w * 0.5f, top, {0.95f, 0.9f, 0.75f, 1.f}, sh::hud::TextAlign::Centre);
+            top += size * 1.2f;
+        }
     }
     // The game over of a game everyone lost is the original's screen alone.
     if (!in_play() || gs::game_state() != gs::GameState::InGame || gs::sys_state() == gs::SysState::GameOver) return;
-    // A joiner's own ping to the host, small in the lower left corner.
-    if (const int own = hosting_ ? -1 : ping_of(0); own >= 0) {
-        sh::hud::overlay_text().draw(with_ms("ui.coop.ping", own), px * 0.6f, px * 0.5f, h - px * 0.9f,
-                                     {0.8f, 0.8f, 0.8f, 0.75f});
-    }
     if (dead_ && watching_ >= 0) {
         const auto it = partners_.find(watching_);
         const bool someone = it != partners_.end() && watching_ != kWatchingNobody;
@@ -3656,27 +3673,47 @@ void Session::overlay() {
         float text_width = 0.f;
     };
     std::vector<Mark> marks;
-    float row = px * 0.6f;
+    // Every player of the session in seat order, this one too, the same list on every machine: the host marked as
+    // such, the others with their round trip to the host (a dash while unknown), a speaker beside whoever is heard.
+    {
+        float row = px * 0.6f;
+        const std::string host_mark = "(" + std::string(sh::i18n::ui_text("ui.coop.lobby.host")) + ")";
+        std::vector<int> seats{local_index_};
+        for (const auto& [i, p] : partners_) seats.push_back(i);
+        std::sort(seats.begin(), seats.end());
+        for (const int i : seats) {
+            const bool self = i == local_index_;
+            const Partner* p = self ? nullptr : &partners_.at(i);
+            const std::string name = self ? name_of(i) : p->name;
+            char line[160];
+            if (!self && !(p->map == map && p->body.known())) {
+                std::snprintf(
+                    line, sizeof(line), "%s: %s", name.c_str(),
+                    p->map.empty() ? sh::i18n::ui_text("ui.coop.connecting") : sh::i18n::ui_text("ui.coop.elsewhere"));
+            } else {
+                const bool alive = self ? !dead_ : p->alive;
+                std::snprintf(line, sizeof(line), "%s%s", name.c_str(),
+                              alive ? "" : sh::i18n::ui_text("ui.coop.down_mark"));
+            }
+            const sh::overlay::Color text =
+                self ? sh::overlay::Color{1.f, 1.f, 1.f, 0.9f} : sh::overlay::Color{0.85f, 0.85f, 0.85f, 0.8f};
+            sh::hud::overlay_text().draw(line, px * 0.8f, px * 0.6f, row, text);
+            float after = px * 0.6f + sh::hud::overlay_text().measure(line, px * 0.8f).width + px * 0.4f;
+            const int ping = ping_of(i);
+            const std::string ms = i == 0      ? host_mark
+                                   : ping >= 0 ? with_ms("ui.coop.ping.short", ping)
+                                               : std::string("-");
+            const sh::overlay::Color ms_colour =
+                i == 0 ? sh::overlay::Color{0.45f, 0.9f, 0.45f, 0.9f} : sh::overlay::Color{0.7f, 0.7f, 0.7f, 0.75f};
+            sh::hud::overlay_text().draw(ms, px * 0.65f, after, row + px * 0.1f, ms_colour);
+            after += sh::hud::overlay_text().measure(ms, px * 0.65f).width + px * 0.3f;
+            const bool talking = self ? voice_transmitting() : voice_talking(i);
+            if (talking) mic_mark(after, row, px * 0.8f, character_colour(self ? character_ : p->character, 0.95f));
+            row += px;
+        }
+    }
     for (const auto& [i, p] : partners_) {
         const bool here = p.map == map && p.body.known();
-        char line[160];
-        if (!here) {
-            std::snprintf(line, sizeof(line), "%s: %s", p.name.c_str(),
-                          p.map.empty() ? sh::i18n::ui_text("ui.coop.connecting") : sh::i18n::ui_text("ui.coop.elsewhere"));
-        } else {
-            std::snprintf(line, sizeof(line), "%s%s", p.name.c_str(),
-                          p.alive ? "" : sh::i18n::ui_text("ui.coop.down_mark"));
-        }
-        sh::hud::overlay_text().draw(line, px * 0.8f, px * 0.6f, row, {0.85f, 0.85f, 0.85f, 0.8f});
-        // His ping beside his name, and a speaker while he is heard.
-        float after = px * 0.6f + sh::hud::overlay_text().measure(line, px * 0.8f).width + px * 0.4f;
-        if (const int ping = ping_of(i); ping >= 0) {
-            const std::string ms = with_ms("ui.coop.ping.short", ping);
-            sh::hud::overlay_text().draw(ms, px * 0.65f, after, row + px * 0.1f, {0.7f, 0.7f, 0.7f, 0.75f});
-            after += sh::hud::overlay_text().measure(ms, px * 0.65f).width + px * 0.3f;
-        }
-        if (voice_talking(i)) voice_mark(after, row, px * 0.8f, character_colour(p.character, 0.95f));
-        row += px;
         // The partner watched is seen through his own eyes: he has no marker over himself.
         if (!here || gs::sys_state() != gs::SysState::Gameplay || (dead_ && watching_ == i)) continue;
         // The marker just over the partner's head as his body was drawn this frame, through that frame's camera
@@ -3740,6 +3777,15 @@ void Session::player_sound_hook(int sound, int volume, int pitch, int flags, boo
     e.volume = static_cast<std::uint8_t>(std::clamp(volume, 0, 255));
     e.pitch = static_cast<std::int8_t>(std::clamp(pitch, -128, 127));
     e.sound_flags = static_cast<std::uint8_t>((flags & 0x7) | (step ? kSoundStep : 0));
+    s.effects_out_.push_back(e);
+}
+
+void Session::door_opened_hook(const char* sound) {
+    Session& s = session();
+    if (!s.playing() || sound == nullptr || *sound == '\0' || s.effects_out_.size() >= kMaxEffectsQueued) return;
+    net::Effect e;
+    e.kind = net::EffectKind::Door;
+    e.name = sound;
     s.effects_out_.push_back(e);
 }
 
@@ -3830,6 +3876,23 @@ void Session::take_effects(int peer, const net::Effects& m) {
                 }
                 ++flashes;
                 break;
+            case net::EffectKind::Door: {
+                // Whole near the door, fading evenly to nothing at door_sound_silent; the engine places it left or
+                // right of this player, its own distance fade left out.
+                const sh::coop::Rules& r = rules();
+                const ent::Vec3 me = gs::chara_position(0);
+                const double d = std::sqrt(static_cast<double>(dist2(me.x, me.z, b.x, b.z)));
+                const double share = std::clamp(
+                    (r.door_sound_silent - d) / static_cast<double>(r.door_sound_silent - r.door_sound_full), 0.0, 1.0);
+                const int volume = static_cast<int>(std::lround(255.0 * share));
+                const int number = sh::ids::sound_number(e.name.c_str());
+                SH_LOG_INFO(GAME, "[COOP] player %d opened a door (%s) %.1f m away: volume %d", who, e.name.c_str(),
+                            d / 4096.0, volume);
+                constexpr std::int32_t kNoDistance = 1 << 1;
+                if (number > 0 && volume > 0) Sfx_WithFlagsAndPitchPlay(number, at, volume, kNoDistance, 0);
+                ++sounds;
+                break;
+            }
             case net::EffectKind::Decal:
                 sh::render::bullet_decal_add({e.point[0], e.point[1], e.point[2]},
                                              {e.direction[0], e.direction[1], e.direction[2]},

@@ -117,6 +117,8 @@ struct Link {
     // mark on a wall (Q12 world points).
     void (*player_sound)(int sound, int volume, int pitch, int flags, bool step) = nullptr;
     void (*player_flash)(int attack, int yaw, int pitch) = nullptr;
+    // A door this player opened, by the name of its open sound (gamedata/config/door_sounds.json).
+    void (*door_opened)(const char* sound) = nullptr;
     void (*player_bullet_mark)(const std::int32_t* point, const std::int32_t* direction,
                                const std::int32_t* origin) = nullptr;
     // A stretch this player's attack `attack` shoots or sweeps through (Q12 world: its start and its length on each

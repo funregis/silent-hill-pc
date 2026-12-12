@@ -184,6 +184,10 @@ struct Rules {
     bool push_enabled = true;
     std::int32_t push_speed = 3 * 4096;
     std::int32_t push_reach = 1024;  // 0.25 m
+    // A door a partner opens is heard at his place on the same map: whole within door_sound_full, fading to nothing at
+    // door_sound_silent (Q12 metres).
+    std::int32_t door_sound_full = 5 * 4096;
+    std::int32_t door_sound_silent = 25 * 4096;
     // With friendly fire on: the share of an attack's power (as an enemy takes it) a partner loses, in percent. A
     // handgun shot is 100, all of Harry's health. The host picks it in the lobby among friendly_fire_steps.
     int friendly_fire_percent = 10;

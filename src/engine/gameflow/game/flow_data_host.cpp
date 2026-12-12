@@ -103,6 +103,13 @@ std::int32_t GameFlow_DoorOpenSound(std::int32_t set) {
     return set >= 0 && static_cast<std::size_t>(set) < d.door_open.size() ? d.door_open[set] : kNoSound;
 }
 
+const char* GameFlow_DoorOpenSoundName(std::int32_t set) {
+    const FlowData& d = data();
+    if (set < 0 || static_cast<std::size_t>(set) >= d.doors.count()) return nullptr;
+    const std::string& name = d.doors.set(static_cast<std::size_t>(set)).open;
+    return name.empty() ? nullptr : name.c_str();
+}
+
 std::int32_t GameFlow_DoorCloseSound(std::int32_t set) {
     const FlowData& d = data();
     return set >= 0 && static_cast<std::size_t>(set) < d.door_close.size() ? d.door_close[set] : kNoSound;

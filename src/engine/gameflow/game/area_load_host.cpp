@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <ctime>
 
+#include "engine/coop/coop_link.h"
 #include "engine/game_state/game_state.h"
 #include "engine/game_state/session.h"
 #include "engine/gameflow/area_load.h"
@@ -15,6 +16,7 @@
 
 extern "C" {
 std::int32_t GameFlow_DoorOpenSound(std::int32_t set);
+const char* GameFlow_DoorOpenSoundName(std::int32_t set);
 unsigned int GameFlow_DoorStartsLoading(std::int32_t set);
 void Chara_PositionSet(const void* mapPoint);
 
@@ -49,6 +51,9 @@ public:
     void door_opened() override {
         sh::game::session().system.scene.sfx_pair = event().sfx_pair;
         gs::sound_command(GameFlow_DoorOpenSound(sh::game::session().system.scene.sfx_pair));
+        if (const auto heard = sh::coop::link().door_opened; heard != nullptr) {
+            if (const char* sound = GameFlow_DoorOpenSoundName(event().sfx_pair)) heard(sound);
+        }
     }
     bool fade_done() const override { return gs::screen_fade_finished(); }
     void start_out_fade() override {

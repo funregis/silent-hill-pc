@@ -172,7 +172,7 @@ Result<Rules> parse_rules(std::string_view text) {
            {"format", "max_players", "characters", "host_character", "joiner_character", "starting_kit", "new_game",
             "roles_by_group", "default_role", "hand_over_radius_m", "events", "revive", "network", "player_radius_m",
             "late_join", "friendly_fire_percent", "friendly_fire_steps", "monster_health_percent",
-            "monster_health_steps", "own_flags", "monster_target", "push", "death_drops"},
+            "monster_health_steps", "own_flags", "monster_target", "push", "death_drops", "door_sound"},
            "coop.json");
     Rules rules;
     rules.max_players = r.integer(root, "max_players", rules.max_players, 1, 16);
@@ -321,6 +321,11 @@ Result<Rules> parse_rules(std::string_view text) {
         rules.push_enabled = r.boolean(*push, "enabled", rules.push_enabled);
         rules.push_speed = r.metres(*push, "speed_mps", rules.push_speed);
         rules.push_reach = r.metres(*push, "reach_m", rules.push_reach);
+    }
+    if (const Value* door = root.find("door_sound")) {
+        r.keys(*door, {"full_m", "silent_m"}, "door_sound");
+        rules.door_sound_full = r.metres(*door, "full_m", rules.door_sound_full);
+        rules.door_sound_silent = std::max(rules.door_sound_full + 1, r.metres(*door, "silent_m", rules.door_sound_silent));
     }
     if (const Value* late = root.find("late_join")) {
         r.keys(*late, {"weapons", "tools"}, "late_join");

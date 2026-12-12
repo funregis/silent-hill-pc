@@ -978,14 +978,10 @@ void Session::broadcast_lobby(bool changed) {
     }
     const std::map<int, std::string> shown = shown_names();
     lobby.players.push_back({0, shown.at(0), character_, ready_, 0});
-    const std::vector<net::PeerInfo> peers = net_->peers();
     for (const auto& [i, p] : partners_) {
-        int ping = 0;
-        for (const net::PeerInfo& info : peers) {
-            if (info.index == i) ping = info.ping_ms;
-        }
+        const int ping = ping_of(i);
         lobby.players.push_back({static_cast<std::uint8_t>(i), shown.at(i), p.character, p.ready,
-                                 static_cast<std::uint16_t>(std::min(ping, 65535))});
+                                 static_cast<std::uint16_t>(ping < 0 ? net::kUnknownPing : std::min(ping, 65534))});
     }
     net_->broadcast(lobby, static_cast<std::uint32_t>(gs::tick_count()));
     if (!changed) return;
@@ -1325,7 +1321,7 @@ void Session::on_message(int peer, const net::Message& m) {
                     q.name = p.name;
                     q.character = p.character;
                     q.ready = p.ready;
-                    q.lobby_ping_ms = p.ping_ms;
+                    q.lobby_ping_ms = p.ping_ms == net::kUnknownPing ? -1 : p.ping_ms;
                     next[p.index] = std::move(q);
                 }
                 partners_ = std::move(next);
@@ -1507,7 +1503,7 @@ void Session::host_wait_frame(std::uint64_t now) {
     const HostSilence s = host_silence(silent, r.host_silent_ms, r.host_wait_ms);
     if (!s.lost) {
         if (host_lost_ms_ != 0) {
-            SH_LOG_INFO(GAME, "[COOP] the host is heard again after about %llu ms of silence: the world goes on",
+            SH_LOG_INFO(GAME, "[COOP] the host is heard again after about %llu ms of silence",
                         static_cast<unsigned long long>(now - host_lost_ms_ + r.host_silent_ms));
             host_lost_ms_ = 0;
             if (phase_ == Phase::Playing) notice("ui.coop.host_back");
@@ -1517,7 +1513,7 @@ void Session::host_wait_frame(std::uint64_t now) {
     if (host_lost_ms_ == 0) {
         host_lost_ms_ = now;
         host_seconds_left_ = s.seconds_left;
-        SH_LOG_INFO(GAME, "[COOP] nothing from the host for %llu ms: the world waits for him, %d s at most",
+        SH_LOG_INFO(GAME, "[COOP] nothing from the host for %llu ms: this game plays on and waits %d s at most",
                     static_cast<unsigned long long>(silent), s.seconds_left);
     }
     if (s.seconds_left != host_seconds_left_) {
@@ -1529,11 +1525,6 @@ void Session::host_wait_frame(std::uint64_t now) {
                     static_cast<unsigned long long>(silent));
         fail("ui.coop.error.host_lost", "");
     }
-}
-
-bool Session::world_held_hook() {
-    const Session& s = session();
-    return s.playing() && s.host_lost_ms_ != 0;
 }
 
 void Session::keep_seat(std::uint64_t now) {
@@ -1921,12 +1912,18 @@ Result<void> Session::set_setting(const std::string& key, const std::string& val
     return Result<void>::fail("no multiplayer setting " + key);
 }
 
+// A player's ping is his round trip to the host, the same number on every machine: the host measures it on his link,
+// a joiner his own on his, and the others' come with the host's lobby (a mesh link's round trip is another one). The
+// host has none; -1 is unknown.
 int Session::ping_of(int index) const {
-    if (!net_) return -1;
-    for (const net::PeerInfo& info : net_->peers()) {
-        if (info.index == index) return info.ping_ms;
+    if (!net_ || index == 0) return -1;
+    if (hosting_ || index == local_index_) {
+        const int link = hosting_ ? index : 0;
+        for (const net::PeerInfo& info : net_->peers()) {
+            if (info.index == link && !info.mesh) return info.ping_ms;
+        }
+        return -1;
     }
-    if (hosting_ || index == local_index_) return -1;
     const auto it = partners_.find(index);
     return it != partners_.end() ? it->second.lobby_ping_ms : -1;
 }
@@ -2234,6 +2231,9 @@ sh::coop::Status Session::status() const {
     s.monster_health_steps = rules().monster_health_steps;
     s.revive_health_percent = revive_health_percent_;
     s.revive_health_steps = rules().revive_health_steps;
+    s.friendly_fire_default = rules().friendly_fire_percent;
+    s.monster_health_default = rules().monster_health_percent;
+    s.revive_health_default = rules().revive_health_percent;
     mods_status(s);
     if (net_) {
         s.bytes_sent = net_->bytes_sent();
@@ -2253,6 +2253,7 @@ sh::coop::Status Session::status() const {
     self.ready = ready_ || hosting_;
     self.local = true;
     self.alive = !dead_;
+    self.ping_ms = ping_of(local_index_);
     self.map = phase_ == Phase::Playing ? local_map() : std::string();
     s.players.push_back(self);
     std::vector<net::PeerInfo> peers = net_ ? net_->peers() : std::vector<net::PeerInfo>{};
@@ -2264,12 +2265,9 @@ sh::coop::Status Session::status() const {
         row.ready = p.ready || i == 0;
         row.alive = p.alive;
         row.map = p.map;
-        // A joiner sees his partners' pings to the host (the host's lobby), or his own over a mesh link.
-        if (!hosting_) row.ping_ms = p.lobby_ping_ms;
+        row.ping_ms = ping_of(i);
         for (const net::PeerInfo& info : peers) {
-            if (info.index != i) continue;
-            row.ping_ms = info.ping_ms;
-            row.path = info.path;
+            if (info.index == i) row.path = info.path;
         }
         if (!hosting_ && i != 0 && row.path.empty()) row.path = "via host";
         s.players.push_back(std::move(row));
@@ -2323,9 +2321,12 @@ std::string Session::describe() const {
         out += line;
     }
     for (const sh::coop::PlayerRow& p : s.players) {
-        std::snprintf(line, sizeof(line), "\n  %d %s%s as %s%s%s, ping %d ms%s%s%s%s", p.index, p.name.c_str(),
+        const std::string ping = p.index == 0    ? std::string("host")
+                                 : p.ping_ms < 0 ? std::string("ping -")
+                                                 : "ping " + std::to_string(p.ping_ms) + " ms";
+        std::snprintf(line, sizeof(line), "\n  %d %s%s as %s%s%s, %s%s%s%s%s", p.index, p.name.c_str(),
                       p.local ? " (you)" : "", p.character.c_str(), p.ready ? ", ready" : "", p.alive ? "" : ", down",
-                      p.ping_ms, p.map.empty() ? "" : ", on ", p.map.c_str(), p.path.empty() ? "" : ", ",
+                      ping.c_str(), p.map.empty() ? "" : ", on ", p.map.c_str(), p.path.empty() ? "" : ", ",
                       p.path.c_str());
         out += line;
     }

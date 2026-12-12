@@ -81,6 +81,11 @@
     "reach_m": 0.25
   },
   "death_drops": true,
+  "door_sound": {
+    "description": "A door a partner opens on this player's map is heard where the partner stands: at full volume within full_m metres, fading evenly to nothing at silent_m and silent beyond (players on another map hear nothing). The one who opens it hears it as alone.",
+    "full_m": 5.0,
+    "silent_m": 25.0
+  },
   "friendly_fire_percent": 10,
   "friendly_fire_steps": [10, 25, 50, 75, 100, 150, 200, 300, 400, 500],
   "monster_health_percent": 100,

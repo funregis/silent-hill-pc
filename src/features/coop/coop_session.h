@@ -79,7 +79,7 @@ struct Partner {
     // pass through each other and are drawn as ghosts. Checked until overlap_check_ms.
     bool overlapping = false;
     std::uint64_t overlap_check_ms = 0;
-    int lobby_ping_ms = 0;                 // (joiner) his ping to the host, as the host's lobby said
+    int lobby_ping_ms = -1;  // (joiner) his ping to the host, as the host's lobby said; -1 unknown
     // Where his name marker goes, taken when his body was drawn, with the camera that drew it: the point over his
     // head in view space (geometry units), the projection then, his feet (Q12 x, z) and when.
     struct Marker {
@@ -237,7 +237,6 @@ public:
     static void draw_overlay();
     static std::vector<sh::coop::MapMarker> map_markers();
     static bool player_hidden();
-    static bool world_held_hook();
     static void final_view_hook();
     static bool watched_aim_hook(int* style, bool* aiming, bool* gun);
     static bool view_given_hook();
@@ -258,6 +257,7 @@ public:
     static void new_game_flags_hook();
     static bool scene_skip_hook(bool pressed);
     static void player_sound_hook(int sound, int volume, int pitch, int flags, bool step);
+    static void door_opened_hook(const char* sound);
     static void player_flash_hook(int attack, int yaw, int pitch);
     static void player_bullet_mark_hook(const std::int32_t* point, const std::int32_t* direction,
                                         const std::int32_t* origin);
