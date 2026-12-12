@@ -29,6 +29,7 @@ public:
     std::vector<std::int32_t> ticks;
     int sheens = 0;
     std::int32_t dt = 136;
+    std::int32_t keep = 256;
 
     std::int32_t sin(std::int32_t) override { return 0; }
     std::int32_t cos(std::int32_t) override { return 4096; }
@@ -39,6 +40,7 @@ public:
     std::int32_t projection_distance() override { return 1000; }
     FacingProbe facing_probe() override { return probe; }
     bool camera_chasing() override { return chase; }
+    std::int32_t fog_keep(std::int32_t) override { return keep; }
     ScreenPoint project_mirror(const Vec3&) override { return ScreenPoint{100, 50, 40}; }
     void emit(const EffectPrim& p) override { prims.push_back(p); }
     void surface_tick(std::int32_t tick) override { ticks.push_back(tick); }
@@ -132,6 +134,42 @@ SH_TEST(water_lamp_flare_keeps_its_own_level) {
     fx.set_flare_suppressed(true);
     fx.lamp_flare(host, 7, 4096, Vec3s{}, Vec3{}, FacingProbe{200, 100});
     SH_CHECK(host.prims.empty() && fx.lamp_level(7) == 0);
+}
+
+SH_TEST(water_lamp_flare_fades_into_the_fog) {
+    WaterEffects fx(base_params());
+    FakeHost host;
+    host.view.screen = Vec3{10, -20, 3000};
+    host.view.altitude = 1200;
+
+    // Half the fog: every picture of the flare at half its colour, the halo seen from behind too.
+    fx.lamp_flare(host, 7, 4096, Vec3s{}, Vec3{}, FacingProbe{0, 100});
+    const std::vector<EffectPrim> clear = host.prims;
+    host.prims.clear();
+    fx.end_frame(host);
+    host.keep = 128;
+    fx.lamp_flare(host, 7, 4096, Vec3s{}, Vec3{}, FacingProbe{0, 100});
+    SH_CHECK(!clear.empty() && host.prims.size() == clear.size());
+    for (std::size_t i = 0; i < clear.size() && i < host.prims.size(); ++i) {
+        SH_CHECK(host.prims[i].rgb[0].r == (clear[i].rgb[0].r * 128) >> 8);
+    }
+
+    // Where the fog is complete nothing of it is drawn.
+    host.prims.clear();
+    host.keep = 0;
+    fx.lamp_flare(host, 7, 4096, Vec3s{}, Vec3{}, FacingProbe{0, 100});
+    SH_CHECK(host.prims.empty());
+
+    // Without fog it fades past the far end of the distance curve and is gone at twice that depth.
+    const std::int32_t reach = base_params().flare_distance.max_x;
+    host.keep = 256;
+    host.view.screen.z = reach + reach / 2;
+    fx.lamp_flare(host, 7, 4096, Vec3s{}, Vec3{}, FacingProbe{0, 100});
+    SH_CHECK(!host.prims.empty() && host.prims[1].rgb[0].r == (0x10 * 128) >> 8);  // the core, grey 0x10 when clear
+    host.prims.clear();
+    host.view.screen.z = reach * 2;
+    fx.lamp_flare(host, 7, 4096, Vec3s{}, Vec3{}, FacingProbe{0, 100});
+    SH_CHECK(host.prims.empty());
 }
 
 SH_TEST(water_surface_scrolls_in_a_zone) {

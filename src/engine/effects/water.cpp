@@ -258,6 +258,16 @@ void WaterEffects::lamp_flare(WaterHost& host, std::uint64_t key, std::int32_t l
     if (view.screen.z <= (host.projection_distance() >> 1) || view.screen.z > 0xFFFF) {
         return;
     }
+    // The flare is drawn on the screen, past the depth the world's fog works on, and its halo keeps its size at any
+    // distance (the console's lamp is always the player's, near the camera). Another lamp fades out past the far end
+    // of the flare's distance curve, gone at twice that depth, and into the fog: in the dark or in the fog it
+    // vanishes with the one who carries it.
+    const std::int32_t reach = std::max(params_.flare_distance.max_x, 1);
+    const std::int32_t far_keep = std::clamp(256 - ((view.screen.z - reach) << 8) / reach, 0, 256);
+    const std::int32_t keep = (std::clamp(host.fog_keep(view.screen.z), 0, 256) * far_keep) >> 8;
+    if (keep == 0) {
+        return;
+    }
     auto lamp = std::find_if(lamps_.begin(), lamps_.end(), [&](const LampFlare& l) { return l.key == key; });
     if (lamp == lamps_.end()) {
         lamp = lamps_.insert(lamps_.end(), LampFlare{key, 0, false});
@@ -272,7 +282,7 @@ void WaterEffects::lamp_flare(WaterHost& host, std::uint64_t key, std::int32_t l
         lamp->level = 0;
         front = false;
     }
-    draw_flare(host, view, front, lamp->level);
+    draw_flare(host, view, front, lamp->level, keep);
 }
 
 std::int16_t WaterEffects::lamp_level(std::uint64_t key) const {
@@ -282,7 +292,14 @@ std::int16_t WaterEffects::lamp_level(std::uint64_t key) const {
     return 0;
 }
 
-void WaterEffects::draw_flare(WaterHost& host, const FlareView& view, bool front, std::int32_t level) const {
+void WaterEffects::draw_flare(WaterHost& host, const FlareView& view, bool front, std::int32_t level,
+                              std::int32_t keep) const {
+    const auto emit = [&](EffectPrim p) {
+        if (keep < 256) {
+            for (Rgb& c : p.rgb) c = Rgb{byte((c.r * keep) >> 8), byte((c.g * keep) >> 8), byte((c.b * keep) >> 8)};
+        }
+        host.emit(p);
+    };
     const Vec3& at = view.screen;
     std::int32_t width = 0;
     std::int32_t height = 0;
@@ -305,11 +322,11 @@ void WaterEffects::draw_flare(WaterHost& host, const FlareView& view, bool front
 
     const std::int32_t size = (level + 12288) >> 2;
 
-    host.emit(square(at.x + mul12(off_x, 5), at.y + mul12(off_y, 5), mul12(size, 30), grey(mul12(size, 40)),
-                     texture(0x2C, 0x18C), body_slot, 0, 0, 63, 63));
-    host.emit(square(at.x, at.y, 11, grey(0x10), texture(44, 0x18C), body_slot, 0, 0, 63, 63));
-    host.emit(square(at.x + ((off_x * 9) >> 11), at.y + ((off_y * 9) >> 11), mul12(size, 48),
-                     grey(mul12(std::min(level * 2, 4096), 48)), texture(44, 0x18C), 1, 0, 0, 63, 63));
+    emit(square(at.x + mul12(off_x, 5), at.y + mul12(off_y, 5), mul12(size, 30), grey(mul12(size, 40)),
+                texture(0x2C, 0x18C), body_slot, 0, 0, 63, 63));
+    emit(square(at.x, at.y, 11, grey(0x10), texture(44, 0x18C), body_slot, 0, 0, 63, 63));
+    emit(square(at.x + ((off_x * 9) >> 11), at.y + ((off_y * 9) >> 11), mul12(size, 48),
+                grey(mul12(std::min(level * 2, 4096), 48)), texture(44, 0x18C), 1, 0, 0, 63, 63));
 
     if (level == 0) {
         return;
@@ -342,21 +359,21 @@ void WaterEffects::draw_flare(WaterHost& host, const FlareView& view, bool front
             p.u[k] = us[k];
             p.v[k] = vs[k];
         }
-        host.emit(p);
+        emit(p);
     }
 
     // Two coloured ghosts mirrored through the picture centre and the lamp's hot spot.
     const std::int32_t ghost = (level + 0x3000) >> 2;
     const std::uint32_t lv = static_cast<std::uint32_t>(level);
     const std::int32_t third = mul12(level, 0x18);
-    host.emit(square(mul12(at.x, 0x333), mul12(at.y, 0x333), mul12(ghost, 0x10),
-                     Rgb{byte(mul12(level, 32)), byte(mul12(level, 0x30)), byte(mul12(level, 32))},
-                     texture(44, 0x1CC), 1, 0x40, 0, 0x7F, 0x3F));
-    host.emit(square(mul12(at.x, -0x4CC), mul12(at.y, -0x4CC), mul12(ghost, 0x1C),
-                     Rgb{byte((lv * 7) >> 9), byte((lv * 0x13) >> 0xB), byte(third)}, texture(44, 0x1CC), 1, 0x40, 0,
-                     0x7F, 0x3F));
-    host.emit(square(at.x, at.y, 10, Rgb{byte(lv >> 6), byte(third), byte((lv * 0x2F) >> 11)}, texture(76, 0x18C), 1,
-                     0, 0, 63, 63));
+    emit(square(mul12(at.x, 0x333), mul12(at.y, 0x333), mul12(ghost, 0x10),
+                Rgb{byte(mul12(level, 32)), byte(mul12(level, 0x30)), byte(mul12(level, 32))}, texture(44, 0x1CC), 1,
+                0x40, 0, 0x7F, 0x3F));
+    emit(square(mul12(at.x, -0x4CC), mul12(at.y, -0x4CC), mul12(ghost, 0x1C),
+                Rgb{byte((lv * 7) >> 9), byte((lv * 0x13) >> 0xB), byte(third)}, texture(44, 0x1CC), 1, 0x40, 0, 0x7F,
+                0x3F));
+    emit(square(at.x, at.y, 10, Rgb{byte(lv >> 6), byte(third), byte((lv * 0x2F) >> 11)}, texture(76, 0x18C), 1, 0, 0,
+                63, 63));
 }
 
 }  // namespace sh::effects

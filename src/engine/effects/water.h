@@ -136,6 +136,12 @@ public:
     virtual std::int32_t projection_distance() = 0;  // the geometry screen plane distance
     virtual FacingProbe facing_probe() = 0;
     virtual bool camera_chasing() = 0;
+    // How much of an additive picture at view depth `depth` (Q8) the fog and darkness let through: 256 near, 0 where
+    // the fog is complete. Only another lamp's flare asks: the player's own is always near the camera.
+    virtual std::int32_t fog_keep(std::int32_t depth) {
+        (void)depth;
+        return 256;
+    }
 
     // Projects a place given as the mirrored lamp (Q8 world offset); the depth word is
     // screen z / 4.
@@ -221,7 +227,8 @@ public:
     }
 
 private:
-    void draw_flare(WaterHost& host, const FlareView& view, bool front, std::int32_t level) const;
+    void draw_flare(WaterHost& host, const FlareView& view, bool front, std::int32_t level,
+                    std::int32_t keep = 256) const;
     void scroll(WaterHost& host);
     static std::int32_t glint_strength(WaterHost& host, std::int32_t angle);
     void glint(WaterHost& host, const Vec3& pos, std::int32_t angle, std::int32_t surface_y);

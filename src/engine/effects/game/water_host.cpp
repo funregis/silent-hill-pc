@@ -32,6 +32,7 @@
 #include "engine/world/world_atmosphere.h"
 #include "render/draw2d/draw2d.h"
 #include "render/frame/frame.h"
+#include "render/gpu/render_state.h"
 #include "render/gpu/renderer.h"
 #include "render/gpu/vram.h"
 #include "render/scene/scene.h"
@@ -154,6 +155,13 @@ public:
     }
 
     std::int32_t projection_distance() override { return sh::math::geometry().screen_distance(); }
+
+    // The world's fog ramp at the depth, thinned or thickened by fog_strength as the fragment shader does.
+    std::int32_t fog_keep(std::int32_t depth) override {
+        const std::int32_t fog = 256 - sh::world::atmosphere().fog_keep(depth);
+        const float strength = std::max(sh::render::fog().strength, 0.0f);
+        return 256 - std::min(256, static_cast<std::int32_t>(static_cast<float>(fog) * strength));
+    }
 
     fx::FacingProbe facing_probe() override {
         const sh::world::AtmosphereState& env = sh::world::detail::g_atmosphere_state;
