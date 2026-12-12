@@ -103,7 +103,7 @@ Dependencies, Windows, macOS and Android builds: [docs/BUILDING.md](docs/BUILDIN
 
 Free software under the **GNU General Public License, version 3 or later** ([LICENSE](LICENSE)). [COPYRIGHT.md](COPYRIGHT.md) says which part is whose and under which terms.
 
-Thanks to [boygo2239](https://github.com/boygo2239) for the Traditional Chinese translation, the contributors of [silent-hill-decomp](https://github.com/shdecompilations/silent-hill-decomp), and the authors of the libraries, fonts and data the engine uses (listed in [COPYRIGHT.md](COPYRIGHT.md), section 2).
+Thanks to [boygo2239](https://github.com/boygo2239) for the Traditional Chinese translation, [fmil95](https://github.com/fmil95) for testing the game a lot and helping to find bugs, the contributors of [silent-hill-decomp](https://github.com/shdecompilations/silent-hill-decomp), and the authors of the libraries, fonts and data the engine uses (listed in [COPYRIGHT.md](COPYRIGHT.md), section 2).
 
 ## Legal
 
