@@ -21,7 +21,7 @@
 namespace sh::net {
 
 // Raised on any change of the wire format; peers with another number refuse each other.
-inline constexpr std::uint16_t kProtocolVersion = 17;
+inline constexpr std::uint16_t kProtocolVersion = 18;
 inline constexpr std::array<std::uint8_t, 4> kMagic = {'S', 'H', 'M', 'P'};
 
 // Hard limits of the format. The game's own limit of players (gamedata/config/coop.json max_players) is below
@@ -163,6 +163,9 @@ struct Refuse {
 
 // Who may skip a scene every player watches; the skip goes to everyone either way.
 enum class SkipMode : std::uint8_t { Host = 0, Anyone = 1 };
+
+// A lobby's ping of a player whose round trip is not known yet.
+inline constexpr std::uint16_t kUnknownPing = 0xFFFF;
 
 struct LobbyPlayer {
     std::uint8_t index = 0;
@@ -373,7 +376,8 @@ struct SceneSkip {
 
 // What a player's body did that the others see and hear where his body is drawn: a sound of his (a shot, a swing,
 // a footstep), the flash of his gun, the mark a bullet of his left on a wall.
-enum class EffectKind : std::uint8_t { Sound = 0, Flash = 1, Decal = 2 };
+// Door: a door this player opened, its sound by name (sounds/sounds.json), heard by the others by distance.
+enum class EffectKind : std::uint8_t { Sound = 0, Flash = 1, Decal = 2, Door = 3 };
 struct Effect {
     EffectKind kind = EffectKind::Sound;
     std::uint16_t sound = 0;  // Sound: its number, as both games agreed on their data
@@ -383,6 +387,7 @@ struct Effect {
     std::int32_t attack = 0;  // Flash: the weapon's attack, the aim
     std::int16_t yaw = 0, aim_pitch = 0;
     std::array<std::int32_t, 3> point{}, direction{}, origin{};  // Decal: Q12 world
+    std::string name;                                             // Door: the door's open sound
     bool operator==(const Effect&) const = default;
 };
 inline constexpr int kMaxEffects = 32;

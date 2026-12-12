@@ -99,7 +99,7 @@ struct PeerInfo {
     std::string name;
     std::string character;
     std::string platform;
-    int ping_ms = 0;
+    int ping_ms = -1;  // the round trip in ms; -1 until the first answer
     std::string path;   // "direct", "relay <address>:<port>"
     bool mesh = false;  // a joiner's direct link to another joiner (states and voice only)
     // (Host) what a ban of this joiner holds on to: his own id, and his address when he came by a direct route.

@@ -230,8 +230,16 @@ SH_TEST(net_every_message_reads_back) {
     decal.direction = {40960, 0, -4096};
     decal.origin = {-7, 8, 9};
     fx.weapon_bank = "FUEL";
-    fx.effects = {sound, flash, decal};
+    net::Effect door;
+    door.kind = net::EffectKind::Door;
+    door.name = "school_otherworld_door_open";
+    fx.effects = {sound, flash, decal, door};
     SH_CHECK(std::get<net::Effects>(round_trip(fx).body) == fx);
+    // A door without its sound's name says nothing.
+    net::Message no_door;
+    fx.effects = {net::Effect{net::EffectKind::Door}};
+    no_door.body = fx;
+    SH_CHECK(!net::decode(net::encode(no_door)));
 
     // A partner's hit on a monster and on a player, with where it struck and its knock-back.
     net::EnemyHit eh{4, "Groaner", 40960, 1, 2, {100, -200, 300}, {-4, 5, 6}, "map2_s00"};

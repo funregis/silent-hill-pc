@@ -826,6 +826,9 @@ void put(Writer& w, const Effects& m) {
                     for (const std::int32_t c : *v) w.i32(c);
                 }
                 break;
+            case EffectKind::Door:
+                w.str(e.name);
+                break;
         }
     }
 }
@@ -838,7 +841,7 @@ Effects get_effects(Reader& r) {
     for (std::size_t i = 0; i < n && !r.failed(); ++i) {
         Effect e;
         const std::uint8_t kind = r.u8();
-        if (kind > 2) {
+        if (kind > 3) {
             r.fail();
             break;
         }
@@ -859,6 +862,10 @@ Effects get_effects(Reader& r) {
                 for (auto* v : {&e.point, &e.direction, &e.origin}) {
                     for (std::int32_t& c : *v) c = r.i32();
                 }
+                break;
+            case EffectKind::Door:
+                e.name = r.str(2 * kNameMax);  // a mod's sound has its namespace before it
+                if (e.name.empty()) r.fail();
                 break;
         }
         m.effects.push_back(std::move(e));

@@ -335,7 +335,7 @@ struct NetSession::Impl {
         std::uint64_t created_ms = 0;
         std::uint64_t last_heard_ms = 0;
         std::uint64_t last_ping_ms = 0;
-        int ping_ms = 0;
+        int ping_ms = -1;  // no answer yet
         std::uint16_t reliable_sequence = 0;
         std::uint16_t unreliable_sequence = 0;
         std::map<std::uint8_t, SequenceWindow> windows;
