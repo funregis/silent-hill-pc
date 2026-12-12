@@ -914,9 +914,18 @@ int MenuView::help_left() const {
 
 int MenuView::help_right() const { return chrome() && !dialog_ ? span_.right - kBarMargin - 4 : options_right(); }
 
-std::vector<std::string> MenuView::help_lines(const std::string& help) {
+std::vector<std::string> MenuView::help_lines(const std::string& help,
+                                              const std::vector<std::pair<std::string, std::string>>* args) {
     if (help.empty()) return {};
-    const Label h = canvas_->as_drawn(canvas_->localize(help));
+    Label h = canvas_->as_drawn(canvas_->localize(help));
+    // The row's "{name}" data go into its help as into its label.
+    for (const auto& [name, value] : args != nullptr ? *args : std::vector<std::pair<std::string, std::string>>{}) {
+        const std::string mark = "{" + name + "}";
+        const std::string text = canvas_->literal(value).text;
+        for (std::size_t at = h.text.find(mark); at != std::string::npos; at = h.text.find(mark, at + text.size())) {
+            h.text.replace(at, mark.size(), text);
+        }
+    }
     int width = 0;
     if (style_ == Style::Options) {
         width = help_right() - help_left();
@@ -967,9 +976,9 @@ void MenuView::fit(Controller& c) {
                 help_lines_ = std::max(help_lines_, static_cast<int>(help_lines(r.def->help_fn()).size()));
             }
             if (r.def->help.empty()) continue;
-            help_lines_ = std::max(help_lines_, static_cast<int>(help_lines(r.def->help).size()));
+            help_lines_ = std::max(help_lines_, static_cast<int>(help_lines(r.def->help, &r.def->args).size()));
         }
-        help_lines_ = std::max(help_lines_, static_cast<int>(help_lines(c.help()).size()));
+        help_lines_ = std::max(help_lines_, static_cast<int>(help_lines(c.help(), c.help_args()).size()));
     }
     page_extra_ = 0;
     if (!dialog_) dialog_fit_rows_ = 0;
@@ -1801,7 +1810,7 @@ void MenuView::draw(const Controller& c) {
         draw_dropdown(c, m);
     } else {
         draw_rows(c, m);
-        draw_help(help_lines(c.help()), m);
+        draw_help(help_lines(c.help(), c.help_args()), m);
     }
 }
 
@@ -1999,12 +2008,14 @@ void MenuView::draw_options(const Controller& c, const Metrics& m) {
     if (chrome() && !dialog_) canvas_->rule(help_left(), help_right(), help_top(m) - kRuleGap / 2);
     // While a button of the bar has the cursor its own help is the one shown.
     std::string help = c.tab_focus() ? std::string() : c.help();
+    const std::vector<std::pair<std::string, std::string>>* args = c.tab_focus() ? nullptr : c.help_args();
     if (c.button_selection() >= 0) {
         const std::vector<RowView> buttons = c.buttons();
         const std::size_t b = static_cast<std::size_t>(c.button_selection());
         help = b < buttons.size() && buttons[b].def != nullptr ? buttons[b].def->help : std::string();
+        args = nullptr;
     }
-    draw_help(help_lines(help), m);
+    draw_help(help_lines(help, args), m);
 }
 
 void MenuView::options_layout(const std::vector<RowView>& rows, const std::string& title) {

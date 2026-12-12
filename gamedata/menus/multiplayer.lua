@@ -1116,7 +1116,7 @@ local function player_cells(st, p)
     else
         ready = p.ready and "@check" or "@dim:ui.coop.lobby.not_ready"
     end
-    local ping = p["local"] and "-" or (p.ping_ms .. " ms")
+    local ping = (p.ping_ms or -1) >= 0 and (p.ping_ms .. " ms") or "-"
     local path = p["local"] and "-" or path_text(p.path)
     if not st.host and p.index == 0 then path = path_text(st.path) end
     return { character_label(p.character), ready, ping, path }
@@ -1241,6 +1241,7 @@ local function session_rows(st, rows)
         rows[#rows + 1] = {
             kind = "choice", id = "friendly_fire_percent", label = "ui.coop.friendly_fire_percent",
             help = "ui.coop.friendly_fire_percent.help", choices = percents(st.friendly_fire_steps),
+            args = { default = tostring(st.friendly_fire_default) },
             visible = function() return sh.coop.status().friendly_fire end,
             get = function() return tostring(sh.coop.status().friendly_fire_percent) end,
             set = function(v) message = answer_of(sh.coop.set_friendly_fire_percent(tonumber(v))) end,
@@ -1248,12 +1249,14 @@ local function session_rows(st, rows)
         rows[#rows + 1] = {
             kind = "choice", id = "monster_health", label = "ui.coop.monster_health",
             help = "ui.coop.monster_health.help", choices = percents(st.monster_health_steps),
+            args = { default = tostring(st.monster_health_default) },
             get = function() return tostring(sh.coop.status().monster_health_percent) end,
             set = function(v) message = answer_of(sh.coop.set_monster_health(tonumber(v))) end,
         }
         rows[#rows + 1] = {
             kind = "choice", id = "revive_health", label = "ui.coop.revive_health",
             help = "ui.coop.revive_health.help", choices = percents(st.revive_health_steps),
+            args = { default = tostring(st.revive_health_default) },
             get = function() return tostring(sh.coop.status().revive_health_percent) end,
             set = function(v) message = answer_of(sh.coop.set_revive_health(tonumber(v))) end,
         }

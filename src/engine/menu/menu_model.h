@@ -469,6 +469,7 @@ public:
     // selection may leave the window until a key moves it (the page, or the open list of values).
     void set_scroll_top(int top);
     std::string help() const;           // help key of the selected row
+    const std::vector<std::pair<std::string, std::string>>* help_args() const;  // its "{name}" data, or null
     bool dropdown_open() const { return dropdown_.has_value(); }
     DropdownView dropdown() const;      // only while dropdown_open()
     // A row with `confirm` asks its question before it runs: left/up pick Yes, right/down No, confirm answers,

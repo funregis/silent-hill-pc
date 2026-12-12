@@ -896,6 +896,15 @@ std::string Controller::help() const {
     return row.help;
 }
 
+const std::vector<std::pair<std::string, std::string>>* Controller::help_args() const {
+    if (stack_.empty()) return nullptr;
+    const Frame& f = stack_.back();
+    const auto vis = visible_indices(f);
+    if (f.sel < 0 || f.sel >= static_cast<int>(vis.size())) return nullptr;
+    const RowDef& row = f.rows[vis[f.sel]];
+    return row.args.empty() ? nullptr : &row.args;
+}
+
 DropdownView Controller::dropdown() const {
     DropdownView v;
     if (dropdown_) {

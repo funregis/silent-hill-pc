@@ -114,6 +114,9 @@ int l_status(lua_State* L) {
     set_int(L, "friendly_fire_percent", s.friendly_fire_percent);
     set_int(L, "monster_health_percent", s.monster_health_percent);
     set_int(L, "revive_health_percent", s.revive_health_percent);
+    set_int(L, "friendly_fire_default", s.friendly_fire_default);
+    set_int(L, "monster_health_default", s.monster_health_default);
+    set_int(L, "revive_health_default", s.revive_health_default);
     for (const auto& [key, steps] : {std::pair{"friendly_fire_steps", &s.friendly_fire_steps},
                                      std::pair{"monster_health_steps", &s.monster_health_steps},
                                      std::pair{"revive_health_steps", &s.revive_health_steps}}) {

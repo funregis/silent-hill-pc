@@ -19,7 +19,7 @@ struct PlayerRow {
     bool ready = false;
     bool local = false;
     bool alive = true;
-    int ping_ms = 0;
+    int ping_ms = -1;  // his round trip to the host (the same on every machine); -1 the host himself or unknown
     std::string map;
     // How this game reaches him: "direct", "relay <address>", or "via host" (a joiner's partner without a mesh link).
     std::string path;
@@ -78,6 +78,8 @@ struct Status {
     int monster_health_percent = 100;
     int revive_health_percent = 50;  // of the most a player has, the health a revived player gets up with
     std::vector<int> friendly_fire_steps, monster_health_steps, revive_health_steps;
+    // What a new room starts with (coop.json), so the lobby can mark it among the steps.
+    int friendly_fire_default = 10, monster_health_default = 100, revive_health_default = 50;
 };
 
 // The inventory's Give window (docs/coop/rules.md): the item, how many may go, and the partners near enough.

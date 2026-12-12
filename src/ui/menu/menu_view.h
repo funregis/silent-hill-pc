@@ -257,7 +257,8 @@ private:
     int options_bullet_x() const;
     int options_label_x() const;
     // The help of the selected row, wrapped to the help area's width (the Options look uses the whole span).
-    std::vector<std::string> help_lines(const std::string& help);
+    std::vector<std::string> help_lines(const std::string& help,
+                                        const std::vector<std::pair<std::string, std::string>>* args = nullptr);
     int help_pitch() const;
     // Under chrome: the help's first line (room for the page's longest help over the bottom bar) and its left edge.
     int help_top(const Metrics& m) const;
