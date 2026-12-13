@@ -1,6 +1,7 @@
 #include "engine/vfs/vfs_c.h"
 
 #include "engine/assets/anim_layer.h"
+#include "engine/devtools/map_editor_start.h"
 #include "engine/maps/unified_layer.h"
 #include "engine/mods/data_merge.h"
 #include "engine/mods/registry.h"
@@ -8,6 +9,7 @@
 #include "engine/vfs/disc_sectors.h"
 #include "engine/vfs/game_files_layer.h"
 #include "engine/vfs/vfs.h"
+#include "formats/common/json.h"
 #include "formats/convert/gamefiles/game_files.h"
 #include "formats/convert/level/map_unified_files.h"
 #include "formats/disc/disc_image.h"
@@ -22,6 +24,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -161,6 +164,24 @@ void configure_mods(const fs::path& exe, const fs::path& gamedata, const char* c
         config.dirs.push_back(p.is_absolute() ? p : exe / p);
     }
     config.base_dir = gamedata;
+    // The map editor's --mod: a mod's id, or its folder wherever it lies: the folder is then read by itself (the
+    // folders beside it are not mods of this run) and keeps its id against a mod of the mods folders with the same
+    // one. It is switched on for this run only.
+    if (sh::devtools::MapEditorStart& editor = sh::devtools::map_editor_start(); !editor.mod.empty()) {
+        std::error_code mod_ec;
+        const fs::path folder = fs::weakly_canonical(fs::path(editor.mod), mod_ec);
+        if (!mod_ec && fs::is_regular_file(folder / "mod.json", mod_ec)) {
+            std::ifstream in(folder / "mod.json", std::ios::binary);
+            const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+            const sh::Result<sh::json::Value> manifest = sh::json::parse(text);
+            const sh::json::Value* id = manifest ? manifest.value().find("id") : nullptr;
+            if (id != nullptr && id->is_string()) {
+                editor.mod = id->string();
+                config.single_folders.push_back(folder);
+            }
+        }
+        config.run_enabled.push_back(editor.mod);
+    }
     // Mod folders of earlier layouts; they only produce the one-time migration notice.
     std::error_code ec;
     const fs::path cwd = fs::current_path(ec);

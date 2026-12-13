@@ -40,6 +40,11 @@ std::vector<TreeFile> tree_files(const fs::path& root, net::Digest* tree, bool h
     std::error_code ec;
     for (fs::recursive_directory_iterator it(root, fs::directory_options::skip_permission_denied, ec), end;
          it != end && !ec; it.increment(ec)) {
+        // A hidden folder is a tool's own (the map editor's backups): it is not sent to the partners.
+        if (it->is_directory(ec) && it->path().filename().generic_string().starts_with('.')) {
+            it.disable_recursion_pending();
+            continue;
+        }
         if (!it->is_regular_file(ec)) continue;
         std::string rel = fs::relative(it->path(), root, ec).generic_string();
         if (ec) continue;

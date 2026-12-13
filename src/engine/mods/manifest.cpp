@@ -185,6 +185,8 @@ public:
                     ok = string(f, key, s.start) && ok;
                 } else if (member.first == "start_map") {
                     ok = string(f, key, s.start_map) && ok;
+                } else if (member.first == "editor_start") {
+                    ok = string(f, key, s.editor_start) && ok;
                 } else if (member.first == "start_point") {
                     if (!f.is_integer() || f.integer() < 0 || f.integer() > 255) {
                         error(key + " must be a map point number from 0 to 255" + at(f));
@@ -552,6 +554,7 @@ std::string write_manifest_json(const Manifest& m) {
             if (!s.opening_movie) w.member("opening_movie", false);
             if (!s.load_boot.empty()) w.member("load_boot", s.load_boot);
             if (!s.ranking.empty()) w.member("ranking", s.ranking);
+            if (!s.editor_start.empty()) w.member("editor_start", s.editor_start);
             w.end_object();
         }
         w.end_array();

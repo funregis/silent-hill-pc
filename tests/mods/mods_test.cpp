@@ -303,6 +303,21 @@ SH_TEST(mods_manifest_legacy_cfg) {
 
 // ---- load order ----
 
+// --mod <folder>: the folder by itself, not the folders beside it; it keeps its id against one of the mods folder.
+SH_TEST(mods_a_folder_named_alone_is_read_without_its_neighbours) {
+    Scratch dir("single_folder");
+    const char* manifest = R"({"id": "same", "name": "Same", "version": "1.0.0"})";
+    dir.write("mods/a_first/mod.json", manifest);
+    dir.write("work/z_named/mod.json", manifest);
+    dir.write("work/neighbour/mod.json", R"({"id": "other", "name": "Other", "version": "1.0.0"})");
+    std::vector<std::string> warnings;
+    const std::vector<Candidate> found =
+        scan_mod_dirs({dir.path() / "mods"}, warnings, {dir.path() / "work" / "z_named"});
+    SH_CHECK(found.size() == 2);
+    SH_CHECK(!found.empty() && found[0].folder == "z_named" && found[0].manifest.id == "same");
+    SH_CHECK(std::none_of(found.begin(), found.end(), [](const Candidate& c) { return c.manifest.id == "other"; }));
+}
+
 SH_TEST(mods_new_mods_are_off) {
     // Nothing chosen yet: a clean install plays like the original, the mods wait in priority order.
     const Plan plan = resolve_load_order({mod("b", "1.0.0", 5), mod("a", "1.0.0", 5), mod("c", "1.0.0", -1)}, {}, {});

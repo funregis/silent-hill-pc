@@ -161,20 +161,26 @@ std::string write_user_state(const UserState& state) {
     return w.str() + "\n";
 }
 
-std::vector<Candidate> scan_mod_dirs(const std::vector<fs::path>& dirs, std::vector<std::string>& warnings) {
+std::vector<Candidate> scan_mod_dirs(const std::vector<fs::path>& dirs, std::vector<std::string>& warnings,
+                                     const std::vector<fs::path>& single) {
     std::vector<Candidate> out;
-    std::set<fs::path> seen_dirs;
-    for (const fs::path& dir : dirs) {
+    std::set<fs::path> seen_dirs, seen_folders;
+    // The folders named one by one come first: the first folder keeps a duplicate id.
+    std::vector<std::pair<fs::path, bool>> places;
+    for (const fs::path& folder : single) places.push_back({folder, true});
+    for (const fs::path& dir : dirs) places.push_back({dir, false});
+    for (const auto& [dir, alone] : places) {
         std::error_code ec;
         if (dir.empty() || !fs::is_directory(dir, ec)) {
             continue;
         }
         const fs::path real = fs::weakly_canonical(dir, ec);
-        if (!seen_dirs.insert(ec ? dir : real).second) {
+        if (!alone && !seen_dirs.insert(ec ? dir : real).second) {
             continue;
         }
         std::vector<fs::path> folders;
-        for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
+        if (alone) folders.push_back(dir);
+        for (fs::directory_iterator it(dir, ec), end; !alone && !ec && it != end; it.increment(ec)) {
             std::error_code entry_ec;
             if (it->is_directory(entry_ec) && !entry_ec) {
                 folders.push_back(it->path());
@@ -189,6 +195,11 @@ std::vector<Candidate> scan_mod_dirs(const std::vector<fs::path>& dirs, std::vec
         for (const fs::path& folder : folders) {
             const std::string name = utf8(folder.filename());
             if (name.starts_with('.')) {
+                continue;
+            }
+            std::error_code same_ec;
+            const fs::path same = fs::weakly_canonical(folder, same_ec);
+            if (!seen_folders.insert(same_ec ? folder : same).second) {
                 continue;
             }
             if (name.ends_with(".disabled")) {
@@ -267,7 +278,7 @@ fs::path Registry::state_path() const {
 void Registry::rescan() {
     std::unique_lock lock(mutex_);
     scan_warnings_.clear();
-    candidates_ = scan_mod_dirs(config_.dirs, scan_warnings_);
+    candidates_ = scan_mod_dirs(config_.dirs, scan_warnings_, config_.single_folders);
     user_ = UserState{};
     if (const fs::path file = state_path(); !file.empty()) {
         if (const std::optional<std::string> text = read_text(file)) {
@@ -280,6 +291,15 @@ void Registry::rescan() {
         }
     }
     pending_user_ = user_;
+    for (const std::string& id : config_.run_enabled) {
+        const auto entry = std::find_if(user_.mods.begin(), user_.mods.end(),
+                                        [&id](const UserEntry& e) { return e.id == id; });
+        if (entry != user_.mods.end()) {
+            entry->enabled = true;
+        } else {
+            user_.mods.push_back({id, true});
+        }
+    }
 
     notices_.clear();
     notice_keys_.clear();
@@ -307,7 +327,7 @@ void Registry::rescan() {
 void Registry::rescan_pending() {
     std::unique_lock lock(mutex_);
     std::vector<std::string> warnings;
-    candidates_ = scan_mod_dirs(config_.dirs, warnings);
+    candidates_ = scan_mod_dirs(config_.dirs, warnings, config_.single_folders);
     pending_plan_ = resolve_load_order(candidates_, pending_user_, config_.env);
 }
 
@@ -340,6 +360,11 @@ void Registry::build_index() {
              end;
              !ec && it != end; it.increment(ec)) {
             std::error_code entry_ec;
+            // A hidden folder is a tool's own (the map editor's .editor_backups): none of it is game data.
+            if (it->is_directory(entry_ec) && utf8(it->path().filename()).starts_with('.')) {
+                it.disable_recursion_pending();
+                continue;
+            }
             if (!it->is_regular_file(entry_ec) || entry_ec) {
                 continue;
             }

@@ -33,6 +33,9 @@ struct StoryDecl {
     bool opening_movie = true;  // false: the new game goes straight to its map, without the opening movie
     std::string load_boot;      // a file of the mod in config/load_boot.json's format: its start_loadout in this story
     std::string ranking;        // a file of the mod in config/ranking.json's format: the score's thresholds in it
+    // Console commands (separated by ';') the map editor runs once it holds a map in this story: what puts the
+    // story's game into the state its maps are built for, such as a chapter command of the mod's script.
+    std::string editor_start;
 
     friend bool operator==(const StoryDecl&, const StoryDecl&) = default;
 };

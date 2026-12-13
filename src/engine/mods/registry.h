@@ -32,7 +32,9 @@ std::string write_user_state(const UserState& state);
 
 // Reads every <dir>/<folder>/mod.json (or mod.cfg) in `dirs`, folders by name, dirs in the given order.
 // Folders starting with '.' are skipped; folders without a manifest are reported in `warnings`.
-std::vector<Candidate> scan_mod_dirs(const std::vector<std::filesystem::path>& dirs, std::vector<std::string>& warnings);
+// `single`: mod folders taken by themselves, before the folders of `dirs` and without the folders beside them.
+std::vector<Candidate> scan_mod_dirs(const std::vector<std::filesystem::path>& dirs, std::vector<std::string>& warnings,
+                                     const std::vector<std::filesystem::path>& single = {});
 
 struct RegistryConfig {
     std::vector<std::filesystem::path> dirs;  // <exe>/mods first, then mods_dir
@@ -44,6 +46,12 @@ struct RegistryConfig {
     // Folders the registry answers for without reading them: a multiplayer session's host mods stand in for the
     // player's own, which a loader that scans its folder itself would otherwise load beside them.
     std::vector<std::filesystem::path> stands_for;
+    // Mods switched on for this run whatever the state file says (--mod of the map editor). Nothing of it is
+    // written: the player's saved choice stays as it was.
+    std::vector<std::string> run_enabled;
+    // Mod folders named one by one (--mod <folder>): each is read by itself, the folders beside it are not, and it
+    // keeps its id against a folder of `dirs` that has the same one.
+    std::vector<std::filesystem::path> single_folders;
 };
 
 // One file of a mod, relative to the mod folder ("convert/textures/CHARA/HERO.png").
