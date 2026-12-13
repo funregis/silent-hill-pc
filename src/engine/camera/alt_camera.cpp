@@ -746,6 +746,12 @@ void AltCamera::orbit(const AltCameraInput& in, AltCameraOutput& out, std::int32
             close_lift = lift;
         }
     }
+    // Rays meet walls only: looking down, the eye would rise through a room's ceiling and see past its walls.
+    std::int32_t ceiling = 0;
+    if (o.wall_collision && host.ceiling_over(in.harry, &ceiling)) {
+        const std::int32_t lowest = ceiling + round_i(probe + q(0.1));
+        if (eye.y < lowest) eye.y = lowest;
+    }
 
     aim_ray(eye, at, fwd, out);
     // Eye allowed through walls: the shot must not start behind one, so slide its origin along the

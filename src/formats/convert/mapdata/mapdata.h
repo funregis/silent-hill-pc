@@ -190,6 +190,40 @@ struct GroundPool {
     StoryCondition when;
 };
 
+// Collision a mod adds to a map (maps/<map>/mod_collision.json) where the area has none of its own: a flat floor
+// (a rectangle) or a wall (a line of points), for rooms a mod builds from its own models.
+struct AddedSolid {
+    std::string id;                                 // "<mod id>:<name>"
+    bool floor = false;                             // a floor; otherwise a wall
+    std::int32_t rect[4] = {};                      // floor: x0, z0, x1, z1 (Q12)
+    std::vector<std::array<std::int32_t, 2>> line;  // wall: x, z (Q12) of each point, at least two
+    std::int32_t y = 0;                             // floor: its height; wall: the height of its top (Q12, y down)
+    int ground = 0;                                 // floor: the footstep material
+    // floor: a ramp (stairs). Q12 of height per unit along x and along z; `y` is then the height at the corner
+    // (x0, z0), and the floor gives ground inside its rectangle only.
+    std::int32_t slope[2] = {};
+    // floor: any outline instead of the rectangle ("outline"): its corners in order (x, y, z, Q12), each with its
+    // own height; `rect` is then the rectangle round them. `edges[i]` ("edges") is the edge from corner i to the
+    // next: 0 "step", 1 "drop", 2 "closed".
+    std::vector<std::array<std::int32_t, 3>> outline;
+    std::vector<std::uint8_t> edges;
+    // floor: the room's ceiling over it (Q12, y down), which the third-person camera's eye stays under
+    bool has_ceiling = false;
+    std::int32_t ceiling = 0;
+    // A sprite group of the cell's own kind instead ("glow"): a tree's leaves (kind 0) or a bush (kind 1), drawn at
+    // `point` (x, y, z, Q12) as the area's cells draw theirs.
+    bool glow = false;
+    std::int32_t point[3] = {};
+    int kind = 0;
+};
+
+// A model the area's file places in a cell that a mod takes out of the picture (maps/<map>/hidden_pieces.json), so a
+// model of the mod's own can stand in its place. Only the drawing goes: the cell's collision is not touched.
+struct HiddenPiece {
+    std::string id;     // "<mod id>:<name>"
+    std::string piece;  // "<CELL>/<MODEL>#<n>": the n-th placement of the model in the cell, in the file's order
+};
+
 struct MapData {
     std::string map;
     ShMapHeaderInfo header{};
@@ -205,6 +239,8 @@ struct MapData {
     std::vector<ModEvent> mod_events;  // maps/<map>/mod_events.json only; never written to the map's own files
     std::vector<ModCamera> mod_cameras;   // maps/<map>/mod_cameras.json only
     std::vector<GroundPool> blood_pools;  // maps/<map>/blood_pools.json only
+    std::vector<AddedSolid> added_solids;  // maps/<map>/mod_collision.json only
+    std::vector<HiddenPiece> hidden_pieces;  // maps/<map>/hidden_pieces.json only
 };
 
 // A part of the overlay file that one kind occupies.
@@ -310,5 +346,13 @@ Result<ModCamera> read_mod_camera(std::string_view text, std::vector<std::string
 /* maps/<map>/blood_pools.json (merged by "id"): {"pools": [...]}, each entry {id, x, z, radius, rotation, shape,
  * blood, story, required_flags, forbidden_flags} (docs/modding/data.md). A broken entry fails the whole file. */
 Result<std::vector<GroundPool>> read_blood_pools(std::string_view text, std::vector<std::string>& warnings);
+
+/* maps/<map>/mod_collision.json (merged by "id"): {"solids": [...]}, each entry {id, floor: [x0, z0, x1, z1], y,
+ * ground} or {id, wall: [[x, z], ...], top} in metres (docs/modding/data.md). A broken entry fails the whole file. */
+Result<std::vector<AddedSolid>> read_added_solids(std::string_view text, std::vector<std::string>& warnings);
+
+/* maps/<map>/hidden_pieces.json (merged by "id"): {"pieces": [...]}, each entry {id, piece: "<CELL>/<MODEL>#<n>"}
+ * (docs/modding/data.md). A broken entry fails the whole file. */
+Result<std::vector<HiddenPiece>> read_hidden_pieces(std::string_view text, std::vector<std::string>& warnings);
 
 }  // namespace sh::convert::mapdata

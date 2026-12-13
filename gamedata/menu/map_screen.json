@@ -77,7 +77,7 @@
     "AltHospital2F": {"image": "TIM/MP_HSP2F.TIM", "markings": "TIM/MR_HSP.TIM"},
     "AltHospital3F": {"image": "TIM/MP_HSP3F.TIM", "markings": "TIM/MR_HSP.TIM"}
   },
-  "_player_placement": "Where the player arrow stands on a page. Each group lists pages and rules; the first rule whose conditions all hold places the arrow, no rule = no arrow. Conditions: maps (the current map is one of them), cells (the player's world cell [x, z]; a cell is 40 m, cell -1 starts at 0 and goes down), chunks ([x, z] counted from 1 above 0 and from -1 at 0 and below), cell_z_below, cell_x_in [lo, hi]. Result: x and z, each a map point or a grid {from: x, -x, z or -z of the position plus add metres, divided by 2^shift toward zero, plus offset}, or anchor {grid of player_anchors; x and z as [mul, div] applied to the position inside the cell from its centre}; turn: degrees added to the player's heading.",
+  "_player_placement": "Where the player arrow stands on a page. Each group lists pages and rules; the rules of every group that lists the page are tried in file order (a mod puts a group of its own first with $prepend), the first rule whose conditions all hold places the arrow, no rule = no arrow. Conditions: maps (the current map is one of them), cells (the player's world cell [x, z]; a cell is 40 m, cell -1 starts at 0 and goes down), chunks ([x, z] counted from 1 above 0 and from -1 at 0 and below), cell_z_below, cell_x_in [lo, hi]. Result: x and z, each a map point or a grid {from: x, -x, z or -z of the position plus add metres, divided by 2^shift toward zero, plus offset}, or anchor {grid of player_anchors; x and z as [mul, div] applied to the position inside the cell from its centre}; turn: degrees added to the player's heading.",
   "player_placement": [
     {"pages": ["OldTown"], "rules": [
       {"maps": ["map0_s00", "map2_s00"], "cell_z_below": 4, "x": {"from": "x", "shift": 13, "offset": 19}, "z": {"from": "-z", "shift": 13, "offset": 1}},
@@ -251,7 +251,7 @@
       [0, 32, 31, 31]
     ]
   },
-  "_markings": "Marks of a page: at = [x, y] in half map pixels from the centre, sprites = [first half, second half]. Each mark has two event flags, one per half, in a run of consecutive save bits: flag is the name of the bit of slot flag_slot (slot = 2 * mark + half, default 0), the other slots follow it. A half is drawn when its flag is set and its sprite is not 0.",
+  "_markings": "Marks of a page: at = [x, y] in half map pixels from the centre, sprites = [first half, second half]. Each mark has two event flags, one per half, in a run of consecutive save bits: flag is the name of the bit of slot flag_slot (slot = 2 * mark + half, default 0), the other slots follow it. A half is drawn when its flag is set and its sprite is not 0. strokes (none in the game's pages, for a mod): lines in ink drawn with the marks while their flag is set: points = [[x, y], ...] in the units of the player arrow's point (2..64), width in the same units, dash = [inked, blank] for a dashed line (none: solid), colour [r, g, b] (red ink by default).",
   "markings": {
     "OldTown": {
       "atlas": "OldTown",

@@ -201,6 +201,8 @@ class AltCameraHost {
 public:
     virtual ~AltCameraHost() = default;
     virtual bool ray_hit(const AltVec3& from, const AltVec3& to, std::int32_t* distance) = 0;
+    // The ceiling of the room over a point where the level gives one (y, y down); the eye stays under it.
+    virtual bool ceiling_over(const AltVec3& /*at*/, std::int32_t* /*y*/) { return false; }
 };
 
 class AltCamera {

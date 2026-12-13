@@ -239,6 +239,9 @@ GroundSample sample_ground(const PlacedCell* placed, VisitLedger ledger, std::in
         if (!group_enabled(enabled_groups, f.enable_group) || f.height_disabled == 1) {
             continue;
         }
+        if (floor_misses(f, local_x, local_z)) {
+            continue;
+        }
         const std::int32_t height = floor_height_at(f, local_x, local_z);
         if (height < pick.height) {
             take(height, f.slope_x, f.slope_z, f.height_disabled, f.ground_type);

@@ -2216,6 +2216,129 @@ bool read_blood_pool(Reader& r, const Value& v, const std::string& p, GroundPool
                        "forbidden_flags", "description"});
 }
 
+bool read_added_solid(Reader& r, const Value& v, const std::string& p, AddedSolid& solid) {
+    if (!r.object(v, p) || !read_mod_id(r, v, p, solid.id)) {
+        return false;
+    }
+    const Value* floor = v.find("floor");
+    const Value* wall = v.find("wall");
+    if (v.find("glow") != nullptr) {
+        if (floor != nullptr || wall != nullptr) {
+            return r.fail(v, p, "expected one of \"floor\", \"wall\" and \"glow\"");
+        }
+        solid.glow = true;
+        if (!read_metres(r, v, p, "glow", solid.point, 3)) {
+            return false;
+        }
+        if (const Value* kind = v.find("kind")) {
+            std::int64_t n = 0;
+            if (!r.check_int(*kind, p + ".kind", 0, 1, n)) {
+                return false;
+            }
+            solid.kind = static_cast<int>(n);
+        }
+        return known_keys(r, v, p, {"id", "glow", "kind", "description"});
+    }
+    if ((floor == nullptr) == (wall == nullptr)) {
+        return r.fail(v, p, "expected one of \"floor\", \"wall\" and \"glow\"");
+    }
+    solid.floor = floor != nullptr;
+    if (floor != nullptr) {
+        if (!read_metres(r, v, p, "floor", solid.rect, 4)) {
+            return false;
+        }
+        if (solid.rect[0] >= solid.rect[2] || solid.rect[1] >= solid.rect[3]) {
+            return r.fail(*floor, p + ".floor", "expected x0 < x1 and z0 < z1");
+        }
+        if (v.find("y") != nullptr && !read_metre(r, v, p, "y", -100.0, 100.0, solid.y)) {
+            return false;
+        }
+        if (const Value* ground = v.find("ground")) {
+            std::int64_t n = 0;
+            if (!r.check_int(*ground, p + ".ground", 0, 11, n)) {
+                return false;
+            }
+            solid.ground = static_cast<int>(n);
+        }
+        if (v.find("ceiling") != nullptr) {
+            if (!read_metre(r, v, p, "ceiling", -100.0, 100.0, solid.ceiling)) {
+                return false;
+            }
+            if (solid.ceiling >= solid.y) {
+                return r.fail(*v.find("ceiling"), p + ".ceiling", "expected a ceiling above the floor (less than y)");
+            }
+            solid.has_ceiling = true;
+        }
+        if (const Value* slope = v.find("slope")) {
+            if (!read_metres(r, v, p, "slope", solid.slope, 2)) {
+                return false;
+            }
+            if (std::abs(solid.slope[0]) > 4 * 4096 || std::abs(solid.slope[1]) > 4 * 4096) {
+                return r.fail(*slope, p + ".slope", "expected [along x, along z], each within 4 (height per metre)");
+            }
+        }
+        if (const Value* outline = v.find("outline")) {
+            if (!outline->is_array() || outline->array().size() < 3 || outline->array().size() > 32) {
+                return r.fail(*outline, p + ".outline", "expected 3 to 32 corners [x, y, z] (metres)");
+            }
+            if (v.find("slope") != nullptr) {
+                return r.fail(*outline, p + ".outline", "an outline has its heights in its corners: no \"slope\"");
+            }
+            for (const Value& corner : outline->array()) {
+                std::array<std::int32_t, 3> q{};
+                for (std::size_t i = 0; i < 3; ++i) {
+                    if (!corner.is_array() || corner.array().size() != 3 || !corner.array()[i].is_number() ||
+                        std::fabs(corner.array()[i].number()) > 2000.0) {
+                        return r.fail(corner, p + ".outline", "expected a corner [x, y, z] in metres");
+                    }
+                    q[i] = static_cast<std::int32_t>(corner.array()[i].number() * 4096.0);
+                }
+                solid.outline.push_back(q);
+            }
+            // The rectangle is the outline's own from here on, whatever the record says.
+            solid.rect[0] = solid.rect[2] = solid.outline[0][0];
+            solid.rect[1] = solid.rect[3] = solid.outline[0][2];
+            for (const auto& q : solid.outline) {
+                solid.rect[0] = std::min(solid.rect[0], q[0]), solid.rect[2] = std::max(solid.rect[2], q[0]);
+                solid.rect[1] = std::min(solid.rect[1], q[2]), solid.rect[3] = std::max(solid.rect[3], q[2]);
+            }
+            if (const Value* edges = v.find("edges")) {
+                if (!edges->is_array() || edges->array().size() != solid.outline.size()) {
+                    return r.fail(*edges, p + ".edges", "expected one of \"step\", \"drop\", \"closed\" per corner");
+                }
+                for (const Value& e : edges->array()) {
+                    const std::string kind = e.is_string() ? e.string() : std::string();
+                    if (kind != "step" && kind != "drop" && kind != "closed") {
+                        return r.fail(e, p + ".edges", "expected \"step\", \"drop\" or \"closed\"");
+                    }
+                    solid.edges.push_back(kind == "drop" ? 1 : kind == "closed" ? 2 : 0);
+                }
+            }
+        } else if (v.find("edges") != nullptr) {
+            return r.fail(*v.find("edges"), p + ".edges", "only a floor with an \"outline\" has edges");
+        }
+        return known_keys(r, v, p,
+                          {"id", "floor", "y", "ground", "ceiling", "slope", "outline", "edges", "description"});
+    }
+    if (!wall->is_array() || wall->array().size() < 2 || wall->array().size() > 64) {
+        return r.fail(*wall, p + ".wall", "expected 2 to 64 points [x, z] (metres)");
+    }
+    for (const Value& point : wall->array()) {
+        if (!point.is_array() || point.array().size() != 2 || !point.array()[0].is_number() ||
+            !point.array()[1].is_number() || std::fabs(point.array()[0].number()) > 2000.0 ||
+            std::fabs(point.array()[1].number()) > 2000.0) {
+            return r.fail(point, p + ".wall", "expected a point [x, z] in metres within 2000 of the map's origin");
+        }
+        solid.line.push_back({static_cast<std::int32_t>(point.array()[0].number() * 4096.0),
+                              static_cast<std::int32_t>(point.array()[1].number() * 4096.0)});
+    }
+    solid.y = -10240;  // 2.5 m up: a wall nobody steps over
+    if (v.find("top") != nullptr && !read_metre(r, v, p, "top", -100.0, 100.0, solid.y)) {
+        return false;
+    }
+    return known_keys(r, v, p, {"id", "wall", "top", "description"});
+}
+
 // {"<key>": [entries]} read entry by entry; a second entry of one id fails.
 template <typename T, typename ReadEntry>
 Result<std::vector<T>> read_named_list(std::string_view text, std::vector<std::string>& warnings, const char* file,
@@ -2270,6 +2393,37 @@ Result<ModCamera> read_mod_camera(std::string_view text, std::vector<std::string
 
 Result<std::vector<GroundPool>> read_blood_pools(std::string_view text, std::vector<std::string>& warnings) {
     return read_named_list<GroundPool>(text, warnings, "blood_pools.json", "pools", 4096, read_blood_pool);
+}
+
+namespace {
+
+bool read_hidden_piece(Reader& r, const Value& v, const std::string& p, HiddenPiece& piece) {
+    if (!r.object(v, p) || !read_mod_id(r, v, p, piece.id)) {
+        return false;
+    }
+    const Value* name = r.member(v, p, "piece");
+    if (name == nullptr) {
+        return false;
+    }
+    const std::size_t slash = name->is_string() ? name->string().find('/') : std::string::npos;
+    const std::size_t hash = name->is_string() ? name->string().rfind('#') : std::string::npos;
+    if (slash == std::string::npos || slash == 0 || hash == std::string::npos || hash < slash + 2 ||
+        hash + 1 >= name->string().size() ||
+        name->string().find_first_not_of("0123456789", hash + 1) != std::string::npos) {
+        return r.fail(*name, p + ".piece", "expected \"<CELL>/<MODEL>#<n>\"");
+    }
+    piece.piece = name->string();
+    return known_keys(r, v, p, {"id", "piece", "description"});
+}
+
+}  // namespace
+
+Result<std::vector<HiddenPiece>> read_hidden_pieces(std::string_view text, std::vector<std::string>& warnings) {
+    return read_named_list<HiddenPiece>(text, warnings, "hidden_pieces.json", "pieces", 4096, read_hidden_piece);
+}
+
+Result<std::vector<AddedSolid>> read_added_solids(std::string_view text, std::vector<std::string>& warnings) {
+    return read_named_list<AddedSolid>(text, warnings, "mod_collision.json", "solids", 4096, read_added_solid);
 }
 
 Result<std::vector<ModEvent>> read_mod_events(std::string_view text, std::vector<std::string>& warnings) {

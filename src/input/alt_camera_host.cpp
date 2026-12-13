@@ -26,6 +26,7 @@
 #include "engine/math/geometry_state.h"
 #include "engine/screens/screen_fade.h"
 #include "engine/screens/screens_view.h"
+#include "engine/world/game/character_world.h"
 #include "input/alt_camera_view.h"
 #include "input/camera_style.h"
 #include "input/touch/touch_controls.h"
@@ -174,6 +175,9 @@ public:
             return true;
         }
         return false;
+    }
+    bool ceiling_over(const cam::AltVec3& at, std::int32_t* y) override {
+        return sh::world::game::added_ceiling_at(at.x, at.z, y);
     }
 };
 

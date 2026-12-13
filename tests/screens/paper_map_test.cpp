@@ -169,6 +169,67 @@ SH_TEST(paper_map_player_placement) {
     SH_CHECK(paper_map_fold_heading(2049) == -2047 && paper_map_fold_heading(2048) == 2048);
 }
 
+SH_TEST(paper_map_placement_groups_in_order) {
+    // A group put before the game's (a mod's "$prepend") places the arrow where its rule holds; elsewhere the game's
+    // rules still do.
+    auto loaded = load_map_screen(std::filesystem::path(SH_PROJECT_ROOT) / "gamedata", {}, nullptr);
+    SH_CHECK(static_cast<bool>(loaded));
+    MapScreenData data = std::move(loaded.value());
+    MapPlacementRule rule;
+    rule.maps = {"map2_s00"};
+    rule.cells = {{2, -7}};
+    rule.x.fixed = 7;
+    rule.z.fixed = -9;
+    data.placement.insert(data.placement.begin(), MapPlacementGroup{{"OldTown"}, {rule}});
+    PaperMapNames names;
+    names.page = [](const std::string& n) {
+        for (int i = 0; i < 25; ++i)
+            if (n == kPages[i]) return i;
+        return -1;
+    };
+    names.file = [](const std::string&) { return -1; };
+    names.flag = [](const std::string&) { return 1000; };
+    const PaperMapBook book = PaperMapBook::build(std::move(data), names);
+    PaperMapPlayer p{kCell * 2 + 4096, -kCell * 7 + 4096, 0, "map2_s00"};
+    const auto added = paper_map_player_point(book, 1, p);
+    SH_CHECK(added && added->x == 7 && added->z == -9);
+    p.z = kCell * 2;  // a street of the town: the game's rule, x >> 13 + 19
+    const auto street = paper_map_player_point(book, 1, p);
+    SH_CHECK(street && street->x == ((kCell * 2 + 4096) >> 13) + 19);
+}
+
+SH_TEST(paper_map_strokes_dashed_under_their_flag) {
+    auto loaded = load_map_screen(std::filesystem::path(SH_PROJECT_ROOT) / "gamedata", {}, nullptr);
+    SH_CHECK(static_cast<bool>(loaded));
+    MapScreenData data = std::move(loaded.value());
+    MapStroke stroke;
+    stroke.name = "way";
+    stroke.flag = "way_found";
+    stroke.points = {{0, 0}, {10, 0}};
+    stroke.dash = 2;
+    stroke.gap = 1;
+    stroke.width = 2;
+    for (MapPageMarks& pm : data.markings) {
+        if (pm.page == "OldTown") pm.strokes.push_back(stroke);
+    }
+    PaperMapNames names;
+    names.page = [](const std::string& n) {
+        for (int i = 0; i < 25; ++i)
+            if (n == kPages[i]) return i;
+        return -1;
+    };
+    names.file = [](const std::string&) { return -1; };
+    names.flag = [](const std::string& n) { return n == "way_found" ? 7 : 1000; };
+    const PaperMapBook book = PaperMapBook::build(std::move(data), names);
+    // 0..10 in pieces of 2 every 3: 0-2, 3-5, 6-8, 9-10; at scale 1 a page unit is a screen unit (y twice).
+    const auto shown = paper_map_strokes(book, 1, {0, 0, 4096}, [](int n) { return n == 7; });
+    SH_CHECK(shown.size() == 4);
+    SH_CHECK(!shown[0].textured && shown[0].color[0] == (draw2d::Rgb{140, 24, 24}));
+    SH_CHECK(shown[0].xy[0].x == 0 && shown[0].xy[2].x == 2 && shown[3].xy[2].x == 10);
+    SH_CHECK(shown[0].xy[0].y == 2 && shown[0].xy[1].y == -2);
+    SH_CHECK(paper_map_strokes(book, 1, {0, 0, 4096}, [](int) { return false; }).empty());
+}
+
 SH_TEST(paper_map_tiles_and_marks) {
     const PaperMapBook book = shipped_book();
     // The whole page: 3 x 2 tiles covering -160..160 by -240..240.

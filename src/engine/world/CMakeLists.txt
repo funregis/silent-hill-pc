@@ -3,6 +3,7 @@
 # Engine types only; the game is connected through its collision bridge.
 # cxx_std_20 is private so that linking it does not raise the language level of the game executable.
 add_library(sh_world STATIC
+    added_collision.cpp
     area_collision.cpp
     aim_assist.cpp
     chara_collision.cpp
@@ -51,6 +52,7 @@ add_library(sh_world STATIC
     runtime_pickups.cpp
     script_origin.cpp
     carried_lights.cpp
+    weather_zones.cpp
     script_event.cpp
     world_script.cpp
     cell_grid.cpp

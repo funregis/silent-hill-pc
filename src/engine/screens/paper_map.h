@@ -36,7 +36,10 @@ struct PaperMapPage {
     int atlas = -1;  // index into MapScreenData::atlases, -1 = no marks
     int marks = -1;  // index into MapScreenData::markings
     std::vector<std::array<int, 2>> mark_flags;  // the event flag of each mark's halves (-1: the name is unknown)
-    int placement = -1;  // index into MapScreenData::placement
+    std::vector<int> stroke_flags;               // the event flag of each stroke (-1: the name is unknown)
+    // Indices into MapScreenData::placement of the groups that list the page, in file order: their rules are tried
+    // in that order (a mod's group put first with "$prepend" places the arrow where the game's has no rule).
+    std::vector<int> placements;
 };
 
 // Names to the game's numbers (paper map pages, disc files, event flags); -1 when unknown.
@@ -135,6 +138,10 @@ struct PaperMapPoint {
     std::int16_t x = 0, z = 0;
     std::int16_t heading = 0;
 };
+// The page's strokes whose flag is set, as flat quads: each inked piece of a line one quad `width` wide.
+std::vector<draw2d::Polygon> paper_map_strokes(const PaperMapBook& book, int page, const PaperMapView& view,
+                                               const std::function<bool(int)>& flag);
+
 std::optional<PaperMapPoint> paper_map_player_point(const PaperMapBook& book, int page, const PaperMapPlayer& player);
 // The point packed as the original returned it: z << 16 plus x, so a negative x borrows from z.
 std::int32_t paper_map_packed_point(const std::optional<PaperMapPoint>& point);

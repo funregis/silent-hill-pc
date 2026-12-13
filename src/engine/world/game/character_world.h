@@ -13,6 +13,7 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <span>
 #include <vector>
 
@@ -81,6 +82,10 @@ SurfaceRecord surface_at(std::int32_t x, std::int32_t z);
 bool ground_known(std::int32_t x, std::int32_t z);
 // A loaded cell (not the map's flat default) answers collision at the point.
 bool cell_has_collision(std::int32_t x, std::int32_t z);
+// The ceiling a mod gives the floor of its own under a point (mod_collision.json "ceiling", Q12 world, y down).
+bool added_ceiling_at(std::int32_t x, std::int32_t z, std::int32_t* y);
+// The sprite groups of the collision mods add to the map (mod_collision.json "glow"): x, y, z (Q8 world) and kind.
+void each_added_glow(const std::function<void(std::int32_t, std::int32_t, std::int32_t, int)>& fn);
 
 // The characters `excluded` collides with (the player among them when `include_player`); each one's pass stamp is
 // cleared. The span stays valid until the next call.

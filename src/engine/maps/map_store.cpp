@@ -265,6 +265,8 @@ void MapStore::load_mod_lists(std::string_view map, md::MapData& data) const {
     load_mod_list(map, "mod_events.json", "events", md::read_mod_events, data.mod_events);
     load_mod_list(map, "mod_cameras.json", "cameras", md::read_mod_cameras, data.mod_cameras);
     load_mod_list(map, "blood_pools.json", "blood pools", md::read_blood_pools, data.blood_pools);
+    load_mod_list(map, "mod_collision.json", "added collision", md::read_added_solids, data.added_solids);
+    load_mod_list(map, "hidden_pieces.json", "hidden pieces", md::read_hidden_pieces, data.hidden_pieces);
 }
 
 std::optional<MapStore::Merged> MapStore::read_merged(const fs::path& relative, bool with_base, bool with_mods) const {

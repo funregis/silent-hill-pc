@@ -22,6 +22,17 @@ bool metres(const sh::json::Value& obj, const char* key, std::int32_t* out) {
 
 }  // namespace
 
+// Outlives the object, which begin() starts anew.
+static std::uint32_t next_added_solids_generation() {
+    static std::uint32_t loads = 0;
+    return ++loads;
+}
+
+void MapRuntime::tool_set_added_solids(std::vector<sh::convert::mapdata::AddedSolid> solids) {
+    added_solids_ = std::move(solids);
+    added_solids_generation_ = next_added_solids_generation();
+}
+
 bool MapRuntime::load_rooms(std::string_view relative_view, std::string_view text, MapRoomsHost& host) {
     rooms_loaded_ = false;
     rooms_ = Rooms{};
@@ -67,6 +78,25 @@ bool MapRuntime::load_rooms(std::string_view relative_view, std::string_view tex
         r.grid = g;
         r.has_grid = true;
     }
+    if (const sh::json::Value* areas = doc.value().find("areas")) {
+        if (!areas->is_array()) {
+            SH_ERR("[ROOMS] %s: \"areas\" is a list of rectangles", relative.c_str());
+            return false;
+        }
+        for (const sh::json::Value& a : areas->array()) {
+            Rooms::Area area{};
+            const sh::json::Value* room = a.find("room");
+            if (!metres(a, "min_x", &area.min_x) || !metres(a, "max_x", &area.max_x) ||
+                !metres(a, "min_z", &area.min_z) || !metres(a, "max_z", &area.max_z) || room == nullptr ||
+                !room->is_integer() || room->integer() < 1 || room->integer() > 255) {
+                SH_ERR("[ROOMS] %s: an area needs min_x, max_x, min_z, max_z in metres and a room 1..255",
+                       relative.c_str());
+                return false;
+            }
+            area.room = static_cast<std::uint8_t>(room->integer());
+            r.areas.push_back(area);
+        }
+    }
     rooms_ = std::move(r);
     rooms_host_ = &host;
     rooms_loaded_ = true;
@@ -76,6 +106,11 @@ bool MapRuntime::load_rooms(std::string_view relative_view, std::string_view tex
 std::uint8_t MapRuntime::room_at(std::int32_t x, std::int32_t z) const {
     if (!rooms_loaded_) {
         return 0;
+    }
+    for (const Rooms::Area& a : rooms_.areas) {
+        if (x >= a.min_x && x < a.max_x && z >= a.min_z && z < a.max_z) {
+            return a.room;
+        }
     }
     std::uint8_t room = 0;
     long long r = 0;
@@ -311,6 +346,10 @@ void MapRuntime::load_data(const sh::convert::mapdata::MapData& data, const Kind
         }
     }
     blood_pools_ = data.blood_pools;
+    hidden_pieces_.clear();
+    for (const sh::convert::mapdata::HiddenPiece& piece : data.hidden_pieces) hidden_pieces_.push_back(piece.piece);
+    added_solids_ = data.added_solids;
+    added_solids_generation_ = next_added_solids_generation();
     if (kinds.collision) {
         for (std::size_t i = 0; i < data.collision.size() && i < collision_.size(); ++i) {
             collision_[i] = collision_trigger_of(data.collision[i]);

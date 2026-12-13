@@ -131,3 +131,13 @@ SH_TEST(blood_pools_entries) {
     SH_CHECK(pool_refused(R"({"id": "m:p", "x": 0, "z": 0, "radius": 1, "shape": 4})", "pools[0].shape"));
     SH_CHECK(pool_refused(R"({"id": "m:p", "x": 0, "z": 0, "radius": 1, "y": 0})", "pools[0].y: unknown key"));
 }
+
+SH_TEST(hidden_pieces_entries) {
+    std::vector<std::string> warnings;
+    const auto read = md::read_hidden_pieces(
+        R"({"pieces": [{"id": "m:lawn", "piece": "THR0205/GRASS_N#2", "description": "the lawn"}]})", warnings);
+    SH_CHECK(read && read.value().size() == 1 && read.value()[0].piece == "THR0205/GRASS_N#2");
+    SH_CHECK(!md::read_hidden_pieces(R"({"pieces": [{"id": "m:lawn", "piece": "GRASS_N"}]})", warnings));
+    SH_CHECK(!md::read_hidden_pieces(R"({"pieces": [{"id": "m:lawn", "piece": "THR0205/GRASS_N#x"}]})", warnings));
+    SH_CHECK(!md::read_hidden_pieces(R"({"pieces": [{"piece": "THR0205/GRASS_N#0"}]})", warnings));
+}

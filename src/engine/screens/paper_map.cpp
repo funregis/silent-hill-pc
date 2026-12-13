@@ -158,11 +158,20 @@ PaperMapBook PaperMapBook::build(MapScreenData data, const PaperMapNames& names)
         }
         book.pages_[n].marks = static_cast<int>(i);
         book.pages_[n].mark_flags = std::move(flags);
+        std::vector<int> stroke_flags;
+        for (const MapStroke& st : pm.strokes) {
+            const int bit = names.flag ? names.flag(st.flag) : -1;
+            if (bit < 0) {
+                report("strokes of " + pm.page + ": unknown event flag \"" + st.flag + "\"");
+            }
+            stroke_flags.push_back(bit);
+        }
+        book.pages_[n].stroke_flags = std::move(stroke_flags);
     }
     for (std::size_t g = 0; g < d.placement.size(); ++g) {
         for (const std::string& name : d.placement[g].pages) {
             const int n = page_of(name, "player_placement");
-            if (n >= 0) book.pages_[n].placement = static_cast<int>(g);
+            if (n >= 0) book.pages_[n].placements.push_back(static_cast<int>(g));
         }
     }
     return book;
@@ -401,35 +410,100 @@ std::optional<std::vector<draw2d::Polygon>> paper_map_marks(const PaperMapBook& 
     return out;
 }
 
+std::vector<draw2d::Polygon> paper_map_strokes(const PaperMapBook& book, int page, const PaperMapView& view,
+                                               const std::function<bool(int)>& flag) {
+    std::vector<draw2d::Polygon> out;
+    const PaperMapPage* p = book.page(page);
+    const std::int32_t scale_w = mul_q12(view.scale, kScreenW), scale_h = mul_q12(view.scale, kScreenH);
+    if (p == nullptr || p->marks < 0 || scale_w == 0 || scale_h == 0) {
+        return out;
+    }
+    const std::vector<MapStroke>& strokes = book.data().markings[static_cast<std::size_t>(p->marks)].strokes;
+    // The player arrow's transform (paper_map_arrow), in floating point: the screen is interlaced, y doubles.
+    const double kx = static_cast<double>(kScreenW) / scale_w, ky = static_cast<double>(kScreenH) / scale_h;
+    const auto screen = [&](double x, double z) {
+        return std::array<double, 2>{(x - (view.left - kScreenW / 2)) * kx - kScreenW / 2,
+                                     ((z - (view.top - kScreenH / 2)) * ky - kScreenH / 2) * 2};
+    };
+    for (std::size_t i = 0; i < strokes.size() && i < p->stroke_flags.size(); ++i) {
+        const MapStroke& st = strokes[i];
+        if (p->stroke_flags[i] < 0 || !flag(p->stroke_flags[i])) continue;
+        const auto piece = [&](std::array<double, 2> a, std::array<double, 2> b) {
+            const std::array<double, 2> sa = screen(a[0], a[1]), sb = screen(b[0], b[1]);
+            const double dx = sb[0] - sa[0], dy = sb[1] - sa[1], len = std::hypot(dx, dy);
+            if (len < 1e-6) return;
+            // Half the width across the piece, in screen units (y counted twice, as the screen is).
+            const double nx = -dy / len * st.width * kx * 0.5, ny = dx / len * st.width * ky;
+            const auto at = [](double x, double y) {
+                return xy(static_cast<std::int32_t>(std::lround(x)), static_cast<std::int32_t>(std::lround(y)));
+            };
+            draw2d::Polygon q;
+            q.count = 4;
+            q.color[0] = rgb(st.colour);
+            q.xy[0] = at(sa[0] + nx, sa[1] + ny);
+            q.xy[1] = at(sa[0] - nx, sa[1] - ny);
+            q.xy[2] = at(sb[0] + nx, sb[1] + ny);
+            q.xy[3] = at(sb[0] - nx, sb[1] - ny);
+            out.push_back(q);
+        };
+        // Along the line in page units: inked pieces of `dash`, blanks of `gap`, carried over the corners.
+        double along = 0.0;
+        for (std::size_t k = 1; k < st.points.size(); ++k) {
+            const std::array<double, 2> a = st.points[k - 1], b = st.points[k];
+            const double len = std::hypot(b[0] - a[0], b[1] - a[1]);
+            if (st.dash <= 0.0) {
+                piece(a, b);
+                continue;
+            }
+            const double period = st.dash + st.gap;
+            double t = 0.0;
+            while (t < len) {
+                const double phase = std::fmod(along + t, period);
+                const double step = std::min(len - t, phase < st.dash ? st.dash - phase : period - phase);
+                if (phase < st.dash) {
+                    const double t0 = t / len, t1 = (t + step) / len;
+                    piece({a[0] + (b[0] - a[0]) * t0, a[1] + (b[1] - a[1]) * t0},
+                          {a[0] + (b[0] - a[0]) * t1, a[1] + (b[1] - a[1]) * t1});
+                }
+                t += step;
+            }
+            along += len;
+        }
+    }
+    return out;
+}
+
 std::optional<PaperMapPoint> paper_map_player_point(const PaperMapBook& book, int page, const PaperMapPlayer& player) {
     const PaperMapPage* p = book.page(page);
-    if (p == nullptr || p->placement < 0) {
+    if (p == nullptr) {
         return std::nullopt;
     }
     const MapScreenData& d = book.data();
     const std::int32_t cx = cell_of(player.x);
     const std::int32_t cz = cell_of(player.z);
-    for (const MapPlacementRule& r : d.placement[static_cast<std::size_t>(p->placement)].rules) {
-        if (!rule_holds(r, player, cx, cz)) continue;
-        PaperMapPoint out;
-        out.heading = static_cast<std::int16_t>(player.heading + turn_q12(r.turn_degrees));
-        if (r.anchor) {
-            std::array<int, 2> at{0, 0};
-            if (const MapAnchorGrid* g = d.anchor_grid(r.anchor->grid)) {
-                if (const std::optional<std::array<int, 2>> a = g->at(cx, cz)) at = *a;
+    for (const int group : p->placements) {
+        for (const MapPlacementRule& r : d.placement[static_cast<std::size_t>(group)].rules) {
+            if (!rule_holds(r, player, cx, cz)) continue;
+            PaperMapPoint out;
+            out.heading = static_cast<std::int16_t>(player.heading + turn_q12(r.turn_degrees));
+            if (r.anchor) {
+                std::array<int, 2> at{0, 0};
+                if (const MapAnchorGrid* g = d.anchor_grid(r.anchor->grid)) {
+                    if (const std::optional<std::array<int, 2>> a = g->at(cx, cz)) at = *a;
+                }
+                // The position inside the cell, from its centre.
+                const std::int32_t in_x = player.x - cx * kCellSize - kCellSize / 2;
+                const std::int32_t in_z = player.z - cz * kCellSize - kCellSize / 2;
+                out.x = static_cast<std::int16_t>(at[0] + (in_x * r.anchor->x[0]) / r.anchor->x[1]);
+                out.z = static_cast<std::int16_t>(at[1] + (in_z * r.anchor->z[0]) / r.anchor->z[1]);
+            } else {
+                out.x = static_cast<std::int16_t>(grid_coord(r.x, player));
+                out.z = static_cast<std::int16_t>(grid_coord(r.z, player));
             }
-            // The position inside the cell, from its centre.
-            const std::int32_t in_x = player.x - cx * kCellSize - kCellSize / 2;
-            const std::int32_t in_z = player.z - cz * kCellSize - kCellSize / 2;
-            out.x = static_cast<std::int16_t>(at[0] + (in_x * r.anchor->x[0]) / r.anchor->x[1]);
-            out.z = static_cast<std::int16_t>(at[1] + (in_z * r.anchor->z[0]) / r.anchor->z[1]);
-        } else {
-            out.x = static_cast<std::int16_t>(grid_coord(r.x, player));
-            out.z = static_cast<std::int16_t>(grid_coord(r.z, player));
+            // The original's "no point" value.
+            if (out.x == SHRT_MAX) return std::nullopt;
+            return out;
         }
-        // The original's "no point" value.
-        if (out.x == SHRT_MAX) return std::nullopt;
-        return out;
     }
     return std::nullopt;
 }
@@ -567,6 +641,11 @@ bool paper_map_draw_marks(PaperMapHost& host, const PaperMapBook& book, int mode
         book, page, mode, pick, shade, view, palette[0], palette[1], [&host](int n) { return host.flag(n); });
     if (!quads) return false;
     for (const draw2d::Polygon& q : *quads) host.submit(PaperMapLayer::Marks, q);
+    if (mode == static_cast<int>(PaperMapMarks::Found)) {
+        for (const draw2d::Polygon& q : paper_map_strokes(book, page, view, [&host](int n) { return host.flag(n); })) {
+            host.submit(PaperMapLayer::Marks, q);
+        }
+    }
     return true;
 }
 

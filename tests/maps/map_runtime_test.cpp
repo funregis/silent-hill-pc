@@ -183,6 +183,17 @@ SH_TEST(map_runtime_rooms_grid_and_zones) {
     SH_CHECK(rt.load_rooms("r", R"({"zones": {"rule": "zone_of"}})", host));
     SH_CHECK(rt.room_at(258 * 4096, 0) == 1);
 
+    // Areas come before the zones and the grid, the first that holds the point; max is exclusive.
+    SH_CHECK(rt.load_rooms("r", R"({"zones": {"rule": "zone_of"}, "areas": [
+                                     {"name": "a", "room": 37, "min_x": 0, "max_x": 2, "min_z": -10, "max_z": 0},
+                                     {"name": "b", "room": 5, "min_x": 0, "max_x": 4, "min_z": -10, "max_z": 0}]})",
+                           host));
+    SH_CHECK(rt.room_at(4096, -4096) == 37);
+    SH_CHECK(rt.room_at(2 * 4096, -4096) == 5);
+    SH_CHECK(rt.room_at(3 * 4096, 0) == 2);  // outside every area: the rule
+    SH_CHECK(!rt.load_rooms("r", R"({"areas": [{"room": 0, "min_x": 0, "max_x": 1, "min_z": 0, "max_z": 1}]})", host));
+    SH_CHECK(!rt.load_rooms("r", R"({"areas": {}})", host));
+
     // Broken text or shapes: no rooms.
     SH_CHECK(!rt.load_rooms("r", "{", host) && !rt.has_rooms());
     SH_CHECK(!rt.load_rooms("r", R"({"grid": {"min_x": 0}})", host) && !rt.has_rooms());

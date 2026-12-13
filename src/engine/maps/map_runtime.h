@@ -267,6 +267,15 @@ public:
 
     // The blood pools the data lays on the map's ground (maps/<map>/blood_pools.json).
     const std::vector<sh::convert::mapdata::GroundPool>& blood_pools() const { return blood_pools_; }
+    // The models of the area's cells mods take out of the picture on this map (maps/<map>/hidden_pieces.json), each
+    // "<CELL>/<MODEL>#<n>".
+    const std::vector<std::string>& hidden_pieces() const { return hidden_pieces_; }
+    // The floors and walls mods add to the map (maps/<map>/mod_collision.json); the generation changes with every
+    // load of map data, so the world knows when to build their collision again.
+    const std::vector<sh::convert::mapdata::AddedSolid>& added_solids() const { return added_solids_; }
+    std::uint32_t added_solids_generation() const { return added_solids_generation_; }
+    // The map editor shows its unsaved floors, walls and foliage: the list is replaced until the next load.
+    void tool_set_added_solids(std::vector<sh::convert::mapdata::AddedSolid> solids);
 
     static void set_story_probe(const StoryProbe& probe);
     static bool condition_holds(const sh::convert::mapdata::StoryCondition& when);
@@ -318,6 +327,9 @@ public:
     //       gives the room (0: none), or with "table" a cell of that table (-1: none) whose value is the room.
     //   "grid": {"min_x", "max_x", "min_z", "max_z" (metres), "empty_room"} (optional): the disc's room grid
     //       (40 m cells), asked when the zones give no room.
+    //   "areas": [{"name", "room", "min_x", "max_x", "min_z", "max_z" (metres)}] (optional): rectangles that are a
+    //       room before the zones and the grid are asked, the first that holds the point (min inclusive, max
+    //       exclusive); a mod gives a room it builds in an empty part of the map its room this way.
     // False (logged under `relative`) when the text is broken; the map then has no rooms. The host must outlive
     // the map.
     bool load_rooms(std::string_view relative, std::string_view text, MapRoomsHost& host);
@@ -395,6 +407,11 @@ private:
         std::span<const std::uint8_t> zone_cells;
         bool has_grid = false;
         RoomGrid grid;
+        struct Area {
+            std::int32_t min_x, max_x, min_z, max_z;
+            std::uint8_t room;
+        };
+        std::vector<Area> areas;
     };
 
     std::string name_;
@@ -413,6 +430,9 @@ private:
     std::vector<ModEventInfo> mod_events_;
     std::vector<ModCameraInfo> mod_cameras_;
     std::vector<sh::convert::mapdata::GroundPool> blood_pools_;
+    std::vector<std::string> hidden_pieces_;
+    std::vector<sh::convert::mapdata::AddedSolid> added_solids_;
+    std::uint32_t added_solids_generation_ = 0;
     std::array<CollisionTriggerRecord, kCollisionTriggers> collision_{};
     bool has_world_objects_ = false;
     bool has_cast_ = false;

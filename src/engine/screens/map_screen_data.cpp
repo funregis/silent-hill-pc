@@ -211,6 +211,62 @@ void parse_atlases(const Value& obj, MapScreenData& d) {
     }
 }
 
+double read_number(const Value& v, const std::string& key, double lo, double hi) {
+    if (!v.is_number() || v.number() < lo || v.number() > hi) {
+        fail(v, "\"" + key + "\" must be a number in " + std::to_string(lo) + ".." + std::to_string(hi));
+    }
+    return v.number();
+}
+
+std::vector<MapStroke> read_strokes(const Value& v) {
+    if (!v.is_array() || v.array().size() > 256) {
+        fail(v, "\"strokes\" must be an array of at most 256 strokes");
+    }
+    std::vector<MapStroke> out;
+    for (const Value& s : v.array()) {
+        MapStroke stroke;
+        for (const auto& [key, field] : members_of(s, "stroke")) {
+            if (is_comment(key)) {
+                continue;
+            }
+            if (key == "name") {
+                stroke.name = read_name(field, key);
+            } else if (key == "flag") {
+                stroke.flag = read_name(field, key);
+            } else if (key == "points") {
+                if (!field.is_array() || field.array().size() < 2 || field.array().size() > 64) {
+                    fail(field, "\"points\" must be an array of 2..64 points [x, z]");
+                }
+                for (const Value& pt : field.array()) {
+                    if (!pt.is_array() || pt.array().size() != 2) {
+                        fail(pt, "a point of a stroke is [x, z]");
+                    }
+                    stroke.points.push_back(
+                        {read_number(pt.array()[0], key, -4096, 4096), read_number(pt.array()[1], key, -4096, 4096)});
+                }
+            } else if (key == "width") {
+                stroke.width = read_number(field, key, 0.1, 64);
+            } else if (key == "dash") {
+                const Value* on = field.is_array() && field.array().size() == 2 ? &field.array()[0] : nullptr;
+                if (on == nullptr) {
+                    fail(field, "\"dash\" is [inked length, blank length]");
+                }
+                stroke.dash = read_number(*on, key, 0.1, 1024);
+                stroke.gap = read_number(field.array()[1], key, 0, 1024);
+            } else if (key == "colour") {
+                stroke.colour = read_rgb(field, key);
+            } else {
+                fail(field, "unknown stroke key \"" + key + "\"");
+            }
+        }
+        if (stroke.points.empty() || stroke.flag.empty()) {
+            fail(s, "a stroke needs points and flag");
+        }
+        out.push_back(std::move(stroke));
+    }
+    return out;
+}
+
 void parse_markings(const Value& obj, MapScreenData& d) {
     for (const auto& [page, v] : members_of(obj, "markings")) {
         if (is_comment(page)) {
@@ -227,6 +283,8 @@ void parse_markings(const Value& obj, MapScreenData& d) {
                 pm.atlas = read_name(field, key);
             } else if (key == "marks") {
                 marks = &field;
+            } else if (key == "strokes") {
+                pm.strokes = read_strokes(field);
             } else {
                 fail(field, "unknown markings key \"" + key + "\"");
             }

@@ -800,6 +800,9 @@ void measure_ground(State& s, const ActiveCell& ac) {
         if (!group_enabled(s.groups, f.enable_group) || f.height_disabled == 1) {
             continue;
         }
+        if (floor_misses(f, s.local_from_x, s.local_from_z)) {
+            continue;
+        }
         const std::int32_t height = floor_height_at(f, s.local_from_x, s.local_from_z);
         if (height < s.ground_height) {
             offer_ground(s, ac, height, f.slope_x, f.slope_z, f.height_disabled, f.ground_type);

@@ -17,7 +17,9 @@
 #include "engine/loader/queue/disc_files.h"
 #include "engine/log/sh_log.h"
 #include "engine/loop/game_random.h"
+#include "engine/maps/map_runtime.h"
 #include "engine/vfs/vfs_c.h"
+#include "engine/world/added_collision.h"
 #include "engine/world/cell_grid.h"
 #include "engine/world/chara_collision.h"
 #include "engine/world/chara_volume.h"
@@ -109,8 +111,42 @@ MoverRules mover_rules(int chara_id) {
     return rules;
 }
 
+// The collision mods add to the running map (mod_collision.json), built again when the map's data is loaded anew.
+std::vector<AddedCell>& added_cells() {
+    static std::vector<AddedCell> cells;
+    static std::uint32_t built = 0;
+    const sh::maps::MapRuntime& map = sh::maps::map_runtime();
+    if (built != map.added_solids_generation()) {
+        built = map.added_solids_generation();
+        std::vector<AddedFloor> floors;
+        std::vector<AddedWall> walls;
+        std::vector<AddedGlow> glows;
+        for (const sh::convert::mapdata::AddedSolid& s : map.added_solids()) {
+            if (s.glow) {
+                glows.push_back(AddedGlow{s.point[0], s.point[1], s.point[2], static_cast<std::int16_t>(s.kind)});
+            } else if (s.floor) {
+                floors.push_back(AddedFloor{s.rect[0], s.rect[1], s.rect[2], s.rect[3], s.y,
+                                            static_cast<std::uint8_t>(s.ground), s.slope[0], s.slope[1], s.outline,
+                                            s.edges});
+            } else {
+                walls.push_back(AddedWall{s.line, s.y});
+            }
+        }
+        std::vector<std::string> problems;
+        cells = build_added_cells(floors, walls, problems, glows);
+        for (const std::string& p : problems) {
+            log_line(1, "[WORLD] maps/" + map.name() + "/mod_collision.json: " + p);
+        }
+    }
+    return cells;
+}
+
+ActiveCell active_of(AddedCell& a) {
+    return ActiveCell{PlacedCell{&a.cell, a.origin_x, a.origin_z}, VisitLedger{&a.pass, a.marks}};
+}
+
 // The placed cells of the window slots that take part in this tick's collision, in slot order; slots whose cell no
-// area file has are left out.
+// area file has are left out. The cells mods add come after them.
 void active_cells(std::vector<ActiveCell>& out) {
     static std::vector<std::int32_t> window;
     window.resize(static_cast<std::size_t>(sh::world::stream::slot_count()));
@@ -122,6 +158,9 @@ void active_cells(std::vector<ActiveCell>& out) {
             continue;
         }
         out.push_back(ActiveCell{PlacedCell{p->cell.get(), p->origin_x, p->origin_z}, p->ledger()});
+    }
+    for (AddedCell& a : added_cells()) {
+        if (!a.cell.empty()) out.push_back(active_of(a));
     }
 }
 
@@ -430,6 +469,19 @@ void place_cell_file(int slot, std::int32_t cell_x, std::int32_t cell_z, int fil
 // query has no cell at all.
 static bool ground_site(PlacedCell& placed, VisitLedger& ledger, std::int32_t x, std::int32_t z) {
     const std::int32_t slot = sh::world::stream::collision_slot(x, z);
+    // Where the area has no cell, the collision a mod added there answers.
+    if (slot < 0) {
+        for (AddedCell& a : added_cells()) {
+            if (a.cell.empty()) continue;
+            const std::int32_t dx = (x >> 4) - a.origin_x, dz = (z >> 4) - a.origin_z;
+            if (dx >= 0 && dz >= 0 && dx < a.cell.square_size * a.cell.columns &&
+                dz < a.cell.square_size * a.cell.rows) {
+                placed = PlacedCell{&a.cell, a.origin_x, a.origin_z};
+                ledger = VisitLedger{&a.pass, a.marks};
+                return true;
+            }
+        }
+    }
     if (slot == kNoCollisionSlot) {
         return false;
     }
@@ -462,6 +514,16 @@ bool ground_known(std::int32_t x, std::int32_t z) {
 
 bool cell_has_collision(std::int32_t x, std::int32_t z) {
     return sh::world::stream::collision_slot(x, z) >= 0;
+}
+
+bool added_ceiling_at(std::int32_t x, std::int32_t z, std::int32_t* y) {
+    for (const sh::convert::mapdata::AddedSolid& s : sh::maps::map_runtime().added_solids()) {
+        if (s.floor && s.has_ceiling && x >= s.rect[0] && x < s.rect[2] && z >= s.rect[1] && z < s.rect[3]) {
+            *y = s.ceiling;
+            return true;
+        }
+    }
+    return false;
 }
 
 std::span<CharacterRecord* const> collidable_characters(const CharacterRecord* excluded, bool include_player) {
@@ -613,6 +675,14 @@ GroundSample peek_ground(std::int32_t x, std::int32_t z) {
 
 void log_world_stats() {
     log_line(0, world().stats_line());
+}
+
+void each_added_glow(const std::function<void(std::int32_t, std::int32_t, std::int32_t, int)>& fn) {
+    for (const AddedCell& a : added_cells()) {
+        for (const CellCollision::Glow& g : a.cell.glows) {
+            fn(g.position.x + a.origin_x, g.position.y, g.position.z + a.origin_z, g.kind);
+        }
+    }
 }
 
 }  // namespace sh::world::game

@@ -71,10 +71,22 @@ struct MapMark {
     std::array<std::string, 2> flags;         // per half: the event flag that shows it
 };
 
+// A line in ink on a page (a way through a block, a hand-drawn arrow), shown while its event flag is set. Points are
+// in the player arrow's units of the page (what player_placement gives), so a stroke lines up with the arrow.
+struct MapStroke {
+    std::string name;
+    std::vector<std::array<double, 2>> points;  // 2..64
+    double width = 1.0;                         // in the same units
+    double dash = 0.0, gap = 0.0;               // lengths of the inked and the blank pieces; dash 0: one solid line
+    MapRgb colour{140, 24, 24};
+    std::string flag;
+};
+
 struct MapPageMarks {
     std::string page;
     std::string atlas;
     std::vector<MapMark> marks;
+    std::vector<MapStroke> strokes;
 };
 
 // Disc files of a page: the picture and the marking texture (empty = none).

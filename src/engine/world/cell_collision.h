@@ -37,7 +37,30 @@ struct FloorPlane {
     std::int16_t slope_x = 0;
     std::int16_t slope_z = 0;
     std::uint16_t packed_flags = 0;   // the four fields above as stored, for checks
+    // A mod's sloped floor (mod_collision.json "slope"): it gives ground only inside this rectangle of the cell
+    // (x0, z0, x1, z1), not over the whole squares it reaches. Never set for the game's own cells.
+    bool bounded = false;
+    std::int16_t bound[4] = {};
+    // A mod's floor of any outline (mod_collision.json "outline") is cut into triangles: such a plane gives ground
+    // inside its triangle only (x, z of the three corners, cell space, which may lie outside the cell).
+    bool triangle = false;
+    std::int16_t corner[3][2] = {};
 };
+
+// A mod's bounded plane does not reach the point (the game's own planes reach every point of their squares).
+inline bool floor_misses(const FloorPlane& f, std::int32_t x, std::int32_t z) {
+    if (f.bounded) return x < f.bound[0] || z < f.bound[1] || x >= f.bound[2] || z >= f.bound[3];
+    if (!f.triangle) return false;
+    // Corners in one turning order (the builder's): inside is on the same side of all three, an edge included, so
+    // two triangles of one outline leave no crack between them.
+    for (int i = 0; i < 3; ++i) {
+        const int j = (i + 1) % 3;
+        const std::int64_t side = static_cast<std::int64_t>(f.corner[j][0] - f.corner[i][0]) * (z - f.corner[i][1]) -
+                                  static_cast<std::int64_t>(f.corner[j][1] - f.corner[i][1]) * (x - f.corner[i][0]);
+        if (side < 0) return true;
+    }
+    return false;
+}
 
 // A wall edge: a segment from `start_vertex` along the unit direction (dir_x, dir_z) for `length`, with a floor on
 // each side (255 = none). A side without a floor is a wall face.
@@ -98,6 +121,10 @@ struct CellCollision {
         std::int16_t kind = 0;
     };
     std::vector<Glow> glows;
+
+    // A mod's cell (mod_collision.json): its walls have no floor on either side, and every ray stops at them from
+    // both sides, as a wall of the game stops a ray from its floor's side.
+    bool solid_walls = false;
 
     bool empty() const { return floors.empty() && edges.empty() && pillars.empty(); }
 };
