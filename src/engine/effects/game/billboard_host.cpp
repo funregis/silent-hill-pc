@@ -13,6 +13,7 @@
 #include "engine/camera/camera_host.h"
 #include "engine/camera/view_system.h"
 #include "engine/config/pc_config.h"
+#include "engine/devtools/free_camera_api.h"
 #include "engine/effects/game/effect_link.h"
 #include "engine/effects/game/slot_hosts.h"
 #include "engine/effects/map_lighting.h"
@@ -29,6 +30,7 @@
 #include "render/draw3d/draw3d.h"
 #include "render/frame/frame.h"
 #include "render/gpu/render_state.h"
+#include "render/scene/scene.h"
 
 extern "C" {
 // The world view's stretch (the present's projection) and the display's pixel aspect.
@@ -155,8 +157,9 @@ extern "C" void Gfx_BillboardDraw(std::int32_t kind, std::int32_t posX, std::int
             100)
         << (shift + 2);
     const bool wholeMapDraw = ShWholeMap_DrawOn() != 0;
-    const std::int32_t depthLimit =
-        sw::billboard_depth_limit(scaledBase, air.fog_enabled != 0, Pc_FogFarDist(), wholeMapDraw);
+    // A tool's view without fog shows the world's models clear; the billboards must not stay fogged among them.
+    const bool fogOn = air.fog_enabled != 0 && !sh::scene::viewer_overrides().fog_off;
+    const std::int32_t depthLimit = sw::billboard_depth_limit(scaledBase, fogOn, Pc_FogFarDist(), wholeMapDraw);
     cam::Matrix toScreen = cam::world_screen_at(cam::camera_host().world_screen(), cam::Vec3{posX, posY, posZ});
 
     sw::BillboardLightIn lightIn;
@@ -216,7 +219,11 @@ extern "C" void Gfx_BillboardDraw(std::int32_t kind, std::int32_t posX, std::int
         view.projection.ofx = screen.ofx;
         view.projection.ofy = screen.ofy;
     }
-    view.whole_map_far = sh::render::whole_town().reproject_far != 0;
+    // A camera that flies (the free camera, a tool's view) stands farther from the trees than the game's ever does:
+    // past the 16-bit reach of the game's projection the sprites would pile up at its limits, away from their
+    // trunks, so they are projected from the true values. The game's own camera keeps the game's arithmetic.
+    const bool flying = sh::devtools::free_camera_on() || sh::scene::viewer_overrides().active;
+    view.whole_map_far = flying || sh::render::whole_town().reproject_far != 0;
     view.whole_map_draw = wholeMapDraw;
     view.last_depth = sh::render::whole_town().last_depth;
     view.depth_limit = depthLimit;
@@ -238,8 +245,7 @@ extern "C" void Gfx_BillboardDraw(std::int32_t kind, std::int32_t posX, std::int
         const d3::TexCoord uv[4] = {{row.u0, row.v0}, {row.u1, row.v0}, {row.u0, row.v1}, {row.u1, row.v1}};
         // Fog amount of every corner; the shader mixes the fog colour in by it.
         const std::uint8_t fog =
-            air.fog_enabled ? sw::billboard_fog_byte(sw::atmosphere().fog_ramp_u8(quad.depth << 6), air.fog.intensity)
-                            : 0;
+            fogOn ? sw::billboard_fog_byte(sw::atmosphere().fog_ramp_u8(quad.depth << 6), air.fog.intensity) : 0;
         for (int k = 0; k < 4; k++) {
             p.v[k].xy = {quad.x[k], quad.y[k]};
             p.v[k].uv = uv[k];
@@ -265,7 +271,7 @@ extern "C" void Gfx_BillboardDraw(std::int32_t kind, std::int32_t posX, std::int
         cursor += kTexturedShadedQuad;
     }
 
-    if (view.whole_map_far) sh::render::whole_town().last_depth = view.last_depth;
+    if (sh::render::whole_town().reproject_far != 0) sh::render::whole_town().last_depth = view.last_depth;
 }
 
 namespace {

@@ -90,7 +90,7 @@ BillboardQuad billboard_quad(BillboardView& view, const BillboardPoint& point) {
     q.depth = p.sz >> 2;
     std::int32_t full = q.depth << 2;
     // Beyond about 256 units the depth register is pegged: a far sprite keeps its true depth so that it shrinks.
-    if (full >= 0xfffc && view.whole_map_draw && view.last_depth > full) {
+    if (full >= 0xfffc && (view.whole_map_draw || view.whole_map_far) && view.last_depth > full) {
         full = view.last_depth;
     }
     q.full_depth = full;
