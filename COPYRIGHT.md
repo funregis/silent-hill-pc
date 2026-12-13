@@ -29,7 +29,7 @@ Each keeps its own license; none is covered by section 1.
 | Component | Where | License |
 | --- | --- | --- |
 | Lua 5.4.7 | `third_party/lua/` (built from source) | MIT (notice in `third_party/lua/src/lua.h`) |
-| Dear ImGui v1.92.5 (`6d910d5487d1`) | `third_party/imgui/` (built from source) | MIT (`third_party/imgui/LICENSE.txt`, `assets/licenses/LICENSE-imgui.txt`) |
+| Dear ImGui v1.92.5-docking (`3912b3d9a9c1`) | `third_party/imgui/` (built from source) | MIT (`third_party/imgui/LICENSE.txt`, `assets/licenses/LICENSE-imgui.txt`) |
 | miniz | `third_party/miniz/` | MIT |
 | stb_image, stb_truetype | `third_party/stb/` | MIT or public domain (dual) |
 | cgltf | `third_party/cgltf/` | MIT |
