@@ -116,6 +116,8 @@ public:
     virtual bool resident_textures() = 0;     // resident_textures: the virtual pool slots
     virtual int draw_distance_pct() = 0;
     virtual bool free_camera() = 0;
+    // A tool shows the whole map: the cells of rooms are drawn with the outdoor ones, wherever the player stands.
+    virtual bool all_cells() { return false; }
     virtual bool modern_culling() = 0;        // culling != 0
     virtual bool whole_map_enabled() = 0;     // whole_map_exteriors and its fog / precision conditions
     virtual CellCoord player_cell() = 0;

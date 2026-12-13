@@ -14,6 +14,8 @@
 #include "engine/app/game_view.h"
 #include "engine/camera/precise_view.h"
 #include "engine/camera/view_space.h"
+#include "engine/math/geometry_state.h"
+#include "engine/camera/view_system.h"
 #include "engine/config/pc_config.h"
 #include "engine/devtools/free_camera_api.h"
 #include "engine/devtools/tool_mode.h"
@@ -84,6 +86,27 @@ FlyInput read_input() {
         in.right = axis(DevAction::FreeCameraRight, DevAction::FreeCameraLeft);
         in.up = axis(DevAction::FreeCameraUp, DevAction::FreeCameraDown);
         in.boost = held(DevAction::FreeCameraBoost);
+        if (tool.active) {
+            // In the tools Ctrl and Alt belong to the editing keys (Ctrl+C) and never move the camera: it flies on
+            // W A S D, Q down and E up, only while the look button is held, and the wheel sets its speed. Shift
+            // makes the flight fast, and only while flying: with the look button up it is the selection's key.
+            const bool* keys = SDL_GetKeyboardState(nullptr);
+            const SDL_Keymod mods = SDL_GetModState();
+            const bool scripted = tool.scripted_frames > 0;
+            const unsigned held_keys = scripted ? tool.scripted_keys : 0u;
+            if (scripted) --tool_mode().scripted_frames;
+            const bool chord = scripted ? (held_keys & ToolMode::kScriptCtrl) != 0
+                                        : (mods & (SDL_KMOD_CTRL | SDL_KMOD_ALT | SDL_KMOD_GUI)) != 0;
+            const bool look = scripted ? (held_keys & ToolMode::kScriptLook) != 0 : tool.mouse_look;
+            const bool fly = look && !tool.keyboard_captured && keys != nullptr && !chord;
+            const auto key = [&](SDL_Scancode code, unsigned bit) {
+                return fly && (scripted ? (held_keys & bit) != 0 : keys[code]) ? 1.0f : 0.0f;
+            };
+            in.forward = key(SDL_SCANCODE_W, ToolMode::kScriptW) - key(SDL_SCANCODE_S, ToolMode::kScriptS);
+            in.right = key(SDL_SCANCODE_D, ToolMode::kScriptD) - key(SDL_SCANCODE_A, ToolMode::kScriptA);
+            in.up = key(SDL_SCANCODE_E, ToolMode::kScriptE) - key(SDL_SCANCODE_Q, ToolMode::kScriptQ);
+            in.boost = fly && (scripted ? (held_keys & ToolMode::kScriptShift) != 0 : (mods & SDL_KMOD_SHIFT) != 0);
+        }
         in.precise_toggle = pressed(DevAction::FreeCameraPrecise);
         in.speed_steps =
             (pressed(DevAction::FreeCameraFaster) ? 1 : 0) - (pressed(DevAction::FreeCameraSlower) ? 1 : 0);
@@ -169,6 +192,18 @@ void set_free_camera_fog(bool shown) {
     SH_LOG_INFO(CONSOLE, "free camera: fog %s", shown ? "shown" : "hidden");
 }
 
+// The free camera's own projection distance (0: the game's): a tool's longer lens.
+static std::int16_t s_lens_distance = 0;
+
+// A tool's window into the picture: the projection as the game had it, and how it is moved.
+static struct {
+    bool on = false;
+    int dx = 0, dy = 0;
+    float scale = 1.0f;
+    int base_x = 0, base_y = 0;
+    std::int16_t base_h = 0;
+} s_window;
+
 void free_camera_apply() {
     const std::array<std::int32_t, 3> at = s_camera.look_at();
     const std::array<std::int32_t, 3> eye = s_camera.position();
@@ -178,7 +213,36 @@ void free_camera_apply() {
     sh::camera::set_free_camera_view(sh::camera::look_at_matrix({eye[0], eye[1], eye[2]}, {at[0], at[1], at[2]}),
                                      s_camera.exact_yaw(), s_camera.exact_pitch(), exact.data());
     sh::app::view::view_look_at(eye.data(), at.data());
+    // After the game's camera has set its own distance for the frame.
+    if (s_window.on) {
+        sh::math::geometry().set_screen_offset(s_window.base_x + s_window.dx, s_window.base_y + s_window.dy);
+        const float distance = s_lens_distance > 0 ? s_lens_distance : s_window.base_h;
+        sh::camera::set_projection_distance(
+            static_cast<std::int16_t>(std::clamp(distance * s_window.scale, 16.0f, 32000.0f)));
+    } else if (s_lens_distance > 0) {
+        sh::camera::set_projection_distance(s_lens_distance);
+    }
 }
+
+void set_free_camera_window(int dx, int dy, float scale) {
+    const bool wanted = dx != 0 || dy != 0 || scale != 1.0f;
+    if (wanted && !s_window.on) {
+        s_window.base_x = sh::math::geometry().screen_offset_x();
+        s_window.base_y = sh::math::geometry().screen_offset_y();
+        s_window.base_h = sh::camera::projection_now().h;
+    } else if (!wanted && s_window.on) {
+        sh::math::geometry().set_screen_offset(s_window.base_x, s_window.base_y);
+        if (s_lens_distance == 0) sh::camera::set_projection_distance(s_window.base_h);
+    }
+    s_window.on = wanted;
+    s_window.dx = dx;
+    s_window.dy = dy;
+    s_window.scale = scale;
+}
+
+std::int16_t free_camera_game_distance() { return s_window.on ? s_window.base_h : sh::camera::projection_now().h; }
+
+void set_free_camera_lens(std::int16_t projection_distance) { s_lens_distance = projection_distance; }
 
 void free_camera_fly() {
     if (SDL_GetKeyboardState(nullptr) == nullptr) return;

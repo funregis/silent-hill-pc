@@ -6,6 +6,7 @@
 #include "engine/app/loader/game_files.h"
 #include "engine/app/map_info_tables.h"
 #include "engine/config/pc_config.h"
+#include "engine/devtools/tool_mode.h"
 #include "engine/game_state/game_state.h"
 #include "engine/game_state/game_state_ui.h"
 #include "engine/memory/work_buffers.h"
@@ -94,6 +95,7 @@ public:
     bool resident_textures() override { return sh::config::settings().residentTextures != 0; }
     int draw_distance_pct() override { return sh::config::settings().drawDistancePct; }
     bool free_camera() override { return g_freeCameraOn != 0; }
+    bool all_cells() override { return g_freeCameraOn != 0 && sh::devtools::tool_mode().all_cells; }
     bool modern_culling() override { return sh::config::settings().culling != 0; }
     bool whole_map_enabled() override {
         // The far band sorts on precise per-vertex depth: without it the mode stays off. Setting 2 also skips the

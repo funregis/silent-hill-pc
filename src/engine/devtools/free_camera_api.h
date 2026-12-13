@@ -26,6 +26,15 @@ void free_camera_apply();
 
 // The editor's hold of the camera: put it at a Q12 point facing `yaw` (angle units), aim it (angle units with
 // fractions), and read it back.
+// The projection distance the free camera draws with while it flies (0: the game's own): the map editor's long
+// lens, which flattens an axis view.
+void set_free_camera_lens(std::int16_t projection_distance);
+// The part of the picture the free camera draws into, for a tool whose panels cover the rest: the projection
+// centre moves by (dx, dy) screen units and the projection distance is multiplied by `scale`, so the same view fits
+// a smaller rectangle. (0, 0, 1) gives the whole picture back.
+void set_free_camera_window(int dx, int dy, float scale);
+// The game's own projection distance, whatever window or lens the free camera draws with.
+std::int16_t free_camera_game_distance();
 void free_camera_place(const std::int32_t* position, std::int32_t yaw);
 void free_camera_aim(double yaw, double pitch);
 void free_camera_angles(std::int32_t* yaw, std::int32_t* pitch);

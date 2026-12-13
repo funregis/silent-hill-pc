@@ -571,7 +571,7 @@ void CellStream::apply_materials(CellStreamHost& host) {
                 continue;
             }
             if (whole) {
-                if (s.padded0 > 0 && !outdoor(host, s.cell)) {
+                if (s.padded0 > 0 && !outdoor(host, s.cell) && !host.all_cells()) {
                     continue;
                 }
                 if (slot_state(host, static_cast<std::size_t>(i)) < LoadState::Loaded) {
@@ -799,7 +799,7 @@ bool CellStream::whole_map_active(CellStreamHost& host) {
         return false;
     }
     // The player's cell, not the window's (the window's sample point runs ahead of the player near edges).
-    return outdoor(host, host.player_cell());
+    return host.all_cells() || outdoor(host, host.player_cell());
 }
 
 bool CellStream::cell_drawn(CellStreamHost& host, std::size_t index) {

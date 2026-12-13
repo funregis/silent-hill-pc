@@ -19,6 +19,7 @@
 #include "engine/chara/game/chara_link.h"
 #include "engine/chara/runtime/chara_data.h"
 #include "engine/config/pc_config.h"
+#include "engine/devtools/tool_mode.h"
 #include "engine/effects/acid.h"
 #include "engine/effects/drawer_projection.h"
 #include "engine/effects/game/effect_link.h"
@@ -29,10 +30,12 @@
 #include "engine/effects/map_lighting.h"
 #include "engine/effects/weapon_beams.h"
 #include "engine/effects/weather.h"
+#include "engine/vfs/vfs_data_json.h"
 #include "engine/game_state/game_state.h"
 #include "engine/game_state/save_record.h"
 #include "engine/game_state/session.h"
 #include "engine/gameflow/map_event_state.h"
+#include "engine/ids/game_numbers.h"
 #include "engine/items/powered_weapon.h"
 #include "engine/log/sh_log.h"
 #include "engine/loop/frame_view.h"
@@ -335,6 +338,22 @@ fx::WeatherSystem* weather() {
         }
     }
     s_weather = std::make_unique<fx::WeatherSystem>(std::move(params));
+    // The map's weather zones (the mods' files merged by id); a map without the file has none.
+    std::vector<sh::world::WeatherZone> zones;
+    if (!map.empty()) {
+        const std::string relative = "maps/" + map + "/weather_zones.json";
+        if (const std::optional<std::string> text = ShVfs_ReadDataJsonText(relative.c_str(), ShGameData_Path())) {
+            sh::Result<std::vector<sh::world::WeatherZone>> read = sh::world::parse_weather_zones(*text);
+            if (read) {
+                zones = std::move(read.value());
+                SH_LOG("[FX] %zu weather zone(s) of %s", zones.size(), map.c_str());
+            } else {
+                SH_ERR("[FX] %s: %s - the map has no weather zones", relative.c_str(), read.error().c_str());
+            }
+        }
+    }
+    sh::world::weather_zones().set(std::move(zones));
+    s_weather->set_zones(&sh::world::weather_zones());
     return s_weather.get();
 }
 
@@ -986,6 +1005,10 @@ extern "C" void Map_WeatherUpdate(std::int32_t, std::int32_t, std::int32_t phase
     if (system->suspended(weatherHost)) {
         return;
     }
+    // The modding tools' editor hides the weather (tool_mode.h): it waits as it is and is not drawn.
+    if (phase != 0 && phase != -1 && sh::devtools::tool_mode().active && sh::devtools::tool_mode().hide_weather) {
+        return;
+    }
 
     sh::maps::MapRuntime& runtime = sh::maps::map_runtime();
     sh::maps::WeatherControl& control = runtime.weather_control();
@@ -1014,6 +1037,11 @@ extern "C" void Map_WeatherUpdate(std::int32_t, std::int32_t, std::int32_t phase
     frame.view_yaw = view.angles().y;
     frame.snow_color = rgb(snowLight);
     frame.rain_color = rgb(rainLight);
+    // A zone's state is event flags, so that saves and a co-op game carry it; it is read every update.
+    sh::world::weather_zones().follow_flags([](const std::string& name) {
+        const int flag = sh::ids::flag_number(name.c_str());
+        return flag >= 0 && sh::game_state::event_flag(flag);
+    });
     system->update(weatherHost, control.words(), frame, phase);
     // The wind the blood splats drift with: on the PS1 the particle code's own wind, so the splats drifted with the
     // snow and rain.
