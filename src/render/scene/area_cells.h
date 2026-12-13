@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <map>
 #include <memory>
+#include <set>
 #include <span>
 #include <string>
 #include <string_view>
@@ -94,8 +95,10 @@ std::vector<SceneTexture> mip_levels(const SceneTexture& t);
 // kept, each texel the average of the texels it covers. Alpha keeps its three classes (0, 128, 255).
 SceneTexture fit_texture(const SceneTexture& t, int max_side);
 
-// Parses one area file; every cell root becomes a CellMesh. `area_path` only names errors.
-Result<std::vector<CellMesh>> read_area_cells(std::span<const std::uint8_t> glb, std::string_view area_path);
+// Parses one area file; every cell root becomes a CellMesh. `area_path` only names errors. A placement named in
+// `hidden` ("<CELL>/<MODEL>#<n>": the n-th child of the cell with that name, in the file's order) is left out.
+Result<std::vector<CellMesh>> read_area_cells(std::span<const std::uint8_t> glb, std::string_view area_path,
+                                              const std::set<std::string>* hidden = nullptr);
 
 // A model of a library that the game draws by name (a world object, the held item): its mesh in its own space (PS1
 // axes and units, no cell offset).

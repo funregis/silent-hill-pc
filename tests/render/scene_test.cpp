@@ -8,6 +8,7 @@
 #include "render/scene/scene.h"
 #include "render/scene/scene_c.h"
 
+#include <set>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -87,6 +88,16 @@ std::vector<std::uint8_t> synthetic_area(const char* nodes = kAreaNodes) {
 }
 
 bool near(float a, float b) { return std::fabs(a - b) < 1e-3f; }
+
+// A placement a mod hides is left out of the cell: the n-th child of that name, the others stay.
+SH_TEST(scene_area_cells_hidden_piece) {
+    const std::set<std::string> other{"tst0102/M#1", "tst0102/N#0"};
+    auto kept = sc::read_area_cells(synthetic_area(), "TST.glb", &other);
+    SH_CHECK(kept && kept.value().size() == 1 && kept.value()[0].vertices.size() == 3);
+    const std::set<std::string> hidden{"tst0102/M#0"};
+    auto cells = sc::read_area_cells(synthetic_area(), "TST.glb", &hidden);
+    SH_CHECK(cells && cells.value().size() == 1 && cells.value()[0].vertices.empty());
+}
 
 SH_TEST(scene_area_cells_synthetic) {
     auto cells = sc::read_area_cells(synthetic_area(), "TST.glb");

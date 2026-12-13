@@ -44,6 +44,8 @@ struct Store {
     FileReader reader;
     MipmapQuery mipmap_query;
     ModFileQuery mod_file_query;
+    HiddenPieces hidden_source;
+    std::set<std::string> hidden;  // what the resident cells and the early reads were read with
     LogFn log;
     std::map<std::string, std::shared_ptr<const CellMesh>> cells;   // by stem
     std::map<std::string, AreaEntry> areas;                         // read area files, by area
@@ -111,7 +113,8 @@ void load_area(const std::string& area) {
     const std::string path = "maps/areas/" + area + ".glb";
     std::optional<Result<std::vector<CellMesh>>> parsed;
     if (!take_early(s.early_cells, path, parsed) && s.reader) {
-        if (std::optional<std::vector<std::uint8_t>> bytes = s.reader(path)) parsed = read_area_cells(*bytes, path);
+        if (std::optional<std::vector<std::uint8_t>> bytes = s.reader(path))
+            parsed = read_area_cells(*bytes, path, &s.hidden);
     }
     if (!parsed) {
         log(1, "[SCENE] " + path + ": not found; its cells stay undrawn");
@@ -154,6 +157,7 @@ void set_file_reader(FileReader reader) { store().reader = std::move(reader); }
 void set_mipmap_query(MipmapQuery query) { store().mipmap_query = std::move(query); }
 
 void set_mod_file_query(ModFileQuery query) { store().mod_file_query = std::move(query); }
+void set_hidden_pieces(HiddenPieces source) { store().hidden_source = std::move(source); }
 
 void set_log(LogFn log) { store().log = std::move(log); }
 
@@ -257,7 +261,9 @@ void prefetch_area_files(std::span<const AreaPrefetch> files) {
                 continue;
             const std::string path = f.path;
             s.early_cells[f.path] = BackgroundTask<Result<std::vector<CellMesh>>>::read(
-                f.full_path, [path](std::span<const std::uint8_t> bytes) { return read_area_cells(bytes, path); });
+                f.full_path, [path, hidden = s.hidden](std::span<const std::uint8_t> bytes) {
+                    return read_area_cells(bytes, path, &hidden);
+                });
         }
     }
 }
@@ -654,6 +660,22 @@ extern "C" unsigned ShScene_AddObject(const char* file, const char* name, const 
 extern "C" void ShScene_FrameEnd(void) {
     Frame& f = current_frame();
     ++f.serial;
+    if (Store& s = store(); s.hidden_source) {
+        const std::vector<std::string> now = s.hidden_source();
+        if (now.size() != s.hidden.size() || !std::all_of(now.begin(), now.end(), [&s](const std::string& piece) {
+                return s.hidden.count(piece) != 0;
+            })) {
+            // The cells were baked with the other list: every area is read again at its next use.
+            s.hidden = std::set<std::string>(now.begin(), now.end());
+            s.cells.clear();
+            s.areas.clear();
+            s.areas_tried.clear();
+            s.early_cells.clear();
+            s.placed_cells.clear();
+            ++s.released;
+            log(0, "[SCENE] " + std::to_string(now.size()) + " hidden pieces of the map: the cells are read again");
+        }
+    }
     if (!f.cells.empty()) {
         Store& s = store();
         s.placed_cells.swap(f.cells);

@@ -304,6 +304,7 @@ struct ViewerOverrides {
     float light_scale = 1.0f;     // the map light's level (1 = as the game lights it)
     bool fog_off = false;         // no fog ramp, no soft fog wall
     bool flashlight_off = false;  // no per-pixel flashlight; the point light becomes the room's darkness
+    bool two_sided = false;       // cells and objects are drawn from behind too (the map editor's "back faces")
     // The texture browser's "highlight in world": cell and object materials whose picture is this gamedata path
     // ("convert/textures/BG/X.p09.png") are drawn in a flat highlight colour instead. Empty: none.
     std::string highlight_texture;
@@ -331,6 +332,10 @@ void set_mipmap_query(MipmapQuery query);
 // Without a query every file is the game's.
 using ModFileQuery = std::function<bool(std::string_view relative)>;
 void set_mod_file_query(ModFileQuery query);
+// The placements of the areas' cells the loaded map leaves undrawn ("<CELL>/<MODEL>#<n>", read_area_cells). Asked
+// once a frame; when the answer changes the cells are read again.
+using HiddenPieces = std::function<std::vector<std::string>()>;
+void set_hidden_pieces(HiddenPieces source);
 // A gamedata file through the reader (mods first); empty without a reader or the file.
 std::optional<std::vector<std::uint8_t>> read_scene_file(std::string_view relative);
 void set_log(LogFn log);

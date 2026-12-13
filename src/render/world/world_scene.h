@@ -7,7 +7,12 @@
 // order.
 
 #include <cstdint>
+#include <memory>
 #include <string_view>
+
+namespace sh::scene {
+struct CellMesh;
+}
 
 namespace sh::world_scene {
 
@@ -45,10 +50,15 @@ bool draw_held_item(std::string_view model_file, const Pose& pose, int shift, co
 // pose, `scale` times its size, lit like any other world object.
 bool draw_item_model(std::string_view model_file, const Pose& pose, double scale, int shift);
 
+// A mesh held in memory drawn as a world object (the map editor's mesh being edited, before it is a file): `rot`
+// is model to world, row-major, and may carry a scale; `trans` the place in world units (256 a metre).
+bool draw_mesh(std::shared_ptr<const sh::scene::CellMesh> mesh, const double rot[9], const double trans[3], int shift);
+
 // A world object drawn from another map's models (world_objects.json "map_model"). area_model_name: the name in the
 // file of area `area` ("HP") of the model `model`, of the cell `cell` or, without one, of the first library in name
 // order that has it; empty when the area has no such model. draw_area_model draws the model so named.
 std::string area_model_name(std::string_view area, std::string_view cell, std::string_view model);
-bool draw_area_model(std::string_view area, std::string_view area_model, const Pose& pose, double scale, int shift);
+bool draw_area_model(std::string_view area, std::string_view area_model, const Pose& pose, double scale, int shift,
+                     bool mirror = false);
 
 }  // namespace sh::world_scene

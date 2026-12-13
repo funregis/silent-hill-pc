@@ -12,10 +12,12 @@
 
 #include "engine/assets/texture_upscale.h"
 #include "engine/effects/named_effects_host.h"
+#include "engine/maps/map_runtime.h"
 #include "engine/vfs/vfs_c.h"
 #include "engine/world/world_atmosphere.h"
 #include "formats/png/palette_variant.h"
 #include "render/frame/frame.h"
+#include "render/scene/area_cells.h"
 #include "render/scene/scene.h"
 #include "render/scene/scene_c.h"
 #include "render/shaderstate/shaderstate.h"
@@ -66,6 +68,10 @@ void ensure_reader() {
         scene::set_mod_file_query([](std::string_view relative) {
             char path[1024];
             return ShVfs_FindModDataFile(std::string(relative).c_str(), path, sizeof(path)) != 0;
+        });
+        scene::set_hidden_pieces([] {
+            const sh::maps::MapRuntime& map = sh::maps::map_runtime();
+            return map.loaded() ? map.hidden_pieces() : std::vector<std::string>();
         });
         // The import's own picture: a PNG's IHDR (width and height, big-endian, at bytes 16 and 20).
         scene::set_picture_size_query([](const std::string& path, int* w, int* h) {
@@ -157,10 +163,11 @@ bool draw_model_raw(const std::string& file, const std::string& name, const doub
     return true;
 }
 
-bool draw_model(const std::string& file, const std::string& name, const Pose& pose, int shift, double scale = 1.0) {
+bool draw_model(const std::string& file, const std::string& name, const Pose& pose, int shift, double scale = 1.0,
+                bool mirror = false) {
     double rot[9], trans[3];
     for (int r = 0; r < 3; r++) {
-        for (int c = 0; c < 3; c++) rot[r * 3 + c] = pose.m[r][c] / 4096.0 * scale;
+        for (int c = 0; c < 3; c++) rot[r * 3 + c] = pose.m[r][c] / 4096.0 * scale * (mirror && c == 0 ? -1.0 : 1.0);
         trans[r] = static_cast<double>(pose.t[r]);
     }
     return draw_model_raw(file, name, rot, trans, shift);
@@ -214,6 +221,7 @@ bool draw_world(int shift) {
         ShScene_AddCell(c.stem.c_str(), c.cell_x, c.cell_z);
         source::draw_cell_glows(c.slot, shift);
     }
+    source::draw_added_glows(shift);
     // The pictures of the cells a step or two away decode before the walk brings them into the drawn window.
     static std::vector<std::string> near;
     near.clear();
@@ -307,6 +315,25 @@ bool draw_item_model(std::string_view model_file, const Pose& pose, double scale
     return draw_model(file, stem + (indexed ? "/#0" : "/OBJ0"), pose, shift, scale);
 }
 
+bool draw_mesh(std::shared_ptr<const sh::scene::CellMesh> mesh, const double rot[9], const double trans[3], int shift) {
+    if (!mesh || mesh->indices.empty()) return false;
+    scene::Frame& f = scene::current_frame();
+    scene::ObjectRef o;
+    o.mesh = std::move(mesh);
+    std::copy(rot, rot + 9, o.rot.begin());
+    std::copy(trans, trans + 3, o.trans.begin());
+    f.objects.push_back(std::move(o));
+    const unsigned code = static_cast<unsigned>(scene::kObjectItem) + static_cast<unsigned>(f.objects.size());
+    const source::Camera cam = source::camera();
+    describe_camera(cam);
+    describe_lighting(cam);
+    double z = cam.t[2];
+    for (int c = 0; c < 3; c++) z += cam.m[2][c] * trans[c];
+    const std::uint32_t depth = static_cast<std::uint32_t>(std::max(0, static_cast<int>(z)) >> (shift + 2));
+    frame::submit_keyed(frame::Kind::Scene, code, {frame::Layer::World, std::min(group_base(0) + depth, kWorldSlots - 1)});
+    return true;
+}
+
 std::string area_model_name(std::string_view area, std::string_view cell, std::string_view model) {
     ensure_reader();
     const std::string file = "maps/areas/" + std::string(area) + ".glb";
@@ -315,9 +342,10 @@ std::string area_model_name(std::string_view area, std::string_view cell, std::s
     return sh::scene::find_model(file, name, false) != nullptr ? name : std::string();
 }
 
-bool draw_area_model(std::string_view area, std::string_view area_model, const Pose& pose, double scale, int shift) {
+bool draw_area_model(std::string_view area, std::string_view area_model, const Pose& pose, double scale, int shift,
+                     bool mirror) {
     ensure_reader();
-    return draw_model("maps/areas/" + std::string(area) + ".glb", std::string(area_model), pose, shift, scale);
+    return draw_model("maps/areas/" + std::string(area) + ".glb", std::string(area_model), pose, shift, scale, mirror);
 }
 
 }  // namespace sh::world_scene

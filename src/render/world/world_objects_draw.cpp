@@ -88,7 +88,7 @@ void draw_area_object(std::string_view object_model, const world::ObjectItemMode
             return;
         }
     }
-    draw_area_model(item.area, item.area_model, pose, item.scale, 1);
+    draw_area_model(item.area, item.area_model, pose, item.scale, 1, item.mirror);
 }
 
 void draw_one(const world::QueuedObject& o) {

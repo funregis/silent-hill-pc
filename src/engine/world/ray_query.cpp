@@ -278,7 +278,7 @@ void check_square(const Ray& ray, const LocalRay& local, const CellCollision& ce
                 if (two_sided) {
                     continue;
                 }
-            } else if (open_side(cell, edge.floor_left) && open_side(cell, edge.floor_right)) {
+            } else if (!cell.solid_walls && open_side(cell, edge.floor_left) && open_side(cell, edge.floor_right)) {
                 continue;
             }
             check_edge(ray, local, cell, edge, two_sided, best);

@@ -809,7 +809,8 @@ vec4 SampleLevel(int level, bool linear) {
     for (int i = 0; i < 4; i++) {
         ivec2 o = ivec2(i & 1, i >> 1);
         float w = (o.x == 1 ? f.x : 1.0 - f.x) * (o.y == 1 ? f.y : 1.0 - f.y);
-        vec4 c = TexelAt(b + o, isz, level);
+        // A picture without a box repeats (a mod's own material laid over a wall), as the nearest path's does.
+        vec4 c = boxed ? TexelAt(b + o, isz, level) : texelFetch(s_tex, (((b + o) % isz) + isz) % isz, level);
         if (c.a > 0.0) {
             rgb += c.rgb * w;
             cov += w;

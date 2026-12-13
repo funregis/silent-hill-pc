@@ -655,19 +655,20 @@ SH_TEST(world_objects_item_model) {
 
 // "map_model": the object is drawn from a model of another map's libraries.
 SH_TEST(world_objects_map_model) {
-    const auto parsed = sw::parse_world_objects(doc(
-        R"({"name":"Case","model":"MYCASE","position":[1,0,1],"map_model":{"map":"map3_s00","model":"TRUNK_HI"}},)"
-        R"({"name":"Door","model":"MYDOOR","position":[1,0,1],)"
-        R"("map_model":{"map":"map3_s00","model":"DOOR_HID","cell":"HP0101","scale":0.5}})"));
+    const auto parsed = sw::parse_world_objects(
+        doc(R"({"name":"Case","model":"MYCASE","position":[1,0,1],"map_model":{"map":"map3_s00","model":"TRUNK_HI"}},)"
+            R"({"name":"Door","model":"MYDOOR","position":[1,0,1],)"
+            R"("map_model":{"map":"map3_s00","model":"DOOR_HID","cell":"HP0101","scale":0.5,"mirror":true}})"));
     SH_CHECK(static_cast<bool>(parsed));
     if (!parsed) {
         return;
     }
     const sw::WorldObjectTable& t = parsed.value();
     SH_CHECK(t.objects[0].map_model_map == "map3_s00" && t.objects[0].map_model == "TRUNK_HI" &&
-             t.objects[0].map_model_cell.empty() && t.objects[0].map_model_scale == 1.0);
+             t.objects[0].map_model_cell.empty() && t.objects[0].map_model_scale == 1.0 &&
+             !t.objects[0].map_model_mirror);
     SH_CHECK(t.objects[1].map_model == "DOOR_HID" && t.objects[1].map_model_cell == "HP0101" &&
-             t.objects[1].map_model_scale == 0.5);
+             t.objects[1].map_model_scale == 0.5 && t.objects[1].map_model_mirror);
     const auto bad = [](const char* map_model) {
         return !sw::parse_world_objects(
             doc((std::string(R"({"name":"A","model":"M","position":[0,0,0],"map_model":)") + map_model + "}").c_str()));
@@ -678,5 +679,6 @@ SH_TEST(world_objects_map_model) {
     SH_CHECK(bad(R"({"map":"map3_s00","model":"TRUNK_HI_LONG"})"));
     SH_CHECK(bad(R"({"map":"map3_s00","model":"TRUNK_HI","scale":0})"));
     SH_CHECK(bad(R"({"map":"map3_s00","model":"TRUNK_HI","size":2})"));
+    SH_CHECK(bad(R"({"map":"map3_s00","model":"TRUNK_HI","mirror":1})"));
     SH_CHECK(bad(R"({"map":"map3_s00","model":"TRUNK_HI"},"item_model":{"file":"ITEM/A.TMD"})"));
 }

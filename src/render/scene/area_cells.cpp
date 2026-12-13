@@ -553,7 +553,8 @@ void add_library(const cgltf_data* data, const cgltf_node* group, const std::str
 
 }  // namespace
 
-Result<std::vector<CellMesh>> read_area_cells(std::span<const std::uint8_t> glb, std::string_view area_path) {
+Result<std::vector<CellMesh>> read_area_cells(std::span<const std::uint8_t> glb, std::string_view area_path,
+                                              const std::set<std::string>* hidden) {
     using R = Result<std::vector<CellMesh>>;
     auto parsed = parse_glb(glb, area_path);
     if (!parsed) return R::fail(parsed.error());
@@ -583,10 +584,15 @@ Result<std::vector<CellMesh>> read_area_cells(std::span<const std::uint8_t> glb,
                     build.order_slots[model->mesh] = order_slot_of_group(int_member(*model_extras, "ot_group", -1));
             }
         }
+        std::map<std::string, int> placed;
         for (cgltf_size c = 0; c < root->children_count; ++c) {
             // The cell's model library is drawn by name (objects), not as part of the cell.
             const cgltf_node* child = root->children[c];
             if (child->name != nullptr && ends_with(child->name, kModelsSuffix)) continue;
+            if (hidden != nullptr && !hidden->empty() && child->name != nullptr && child->mesh != nullptr) {
+                const std::string name = std::string(root->name) + "/" + child->name;
+                if (hidden->count(name + "#" + std::to_string(placed[name]++)) != 0) continue;
+            }
             append_node(data, child, cell, build);
         }
         finish_mesh(cell, build);

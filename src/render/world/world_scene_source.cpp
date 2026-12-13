@@ -16,6 +16,7 @@
 #include "engine/math/precise_capture.h"
 #include "engine/runtime/cell_stream_runtime.h"
 #include "engine/runtime/world_map.h"
+#include "engine/world/game/character_world.h"
 #include "engine/world/world.h"
 #include "render/scene/scene.h"
 #include "render/gpu/game_display.h"
@@ -103,6 +104,12 @@ void draw_cell_glows(int slot, int shift)
                               nullptr, shift);
         }
     }
+}
+
+void draw_added_glows(int shift) {
+    sh::world::game::each_added_glow([shift](std::int32_t x, std::int32_t y, std::int32_t z, int kind) {
+        if (kind == 0 || kind == 1) Gfx_BillboardDraw(kind + 1, x * 16, y * 16, z * 16, nullptr, shift);
+    });
 }
 
 std::uint8_t map_flags() { return sh::world::world_map().flags(); }

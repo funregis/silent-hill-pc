@@ -188,7 +188,8 @@ bool WorldObjectRuntime::load(std::string_view map) {
                         def.name.c_str(), def.map_model_map.c_str());
                 continue;
             }
-            object_item_model_set(def.model, {{}, def.map_model_scale, area, def.map_model_cell, def.map_model});
+            object_item_model_set(
+                def.model, {{}, def.map_model_scale, area, def.map_model_cell, def.map_model, def.map_model_mirror});
         }
     }
     // The draw records start as the states say.
@@ -423,6 +424,17 @@ Result<void> WorldObjectRuntime::tool_set_pose(std::string_view name, const Pose
     states_[i].position = pose.position;
     states_[i].rotation = pose.rotation;
     gs::world_object_record_set_pose(i, pose.position, pose.rotation);
+    return Result<void>::ok();
+}
+
+Result<void> WorldObjectRuntime::tool_set_visible(std::string_view name, std::optional<bool> visible) {
+    std::string why;
+    const WorldObjectDef* def = nullptr;
+    const int index = find(name, &def, &why);
+    if (index < 0) {
+        return Result<void>::fail(why);
+    }
+    states_[static_cast<std::size_t>(index)].visible = visible;
     return Result<void>::ok();
 }
 

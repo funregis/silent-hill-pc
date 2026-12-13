@@ -56,6 +56,9 @@ public:
     // The modding tools' placement editor moves any object where it stands now, a "script" one or not; the data and
     // the script are not asked. A script that moves the object itself puts it back on its next update.
     Result<void> tool_set_pose(std::string_view name, const Pose& pose);
+    // The map editor draws a mod's objects itself, from the document being edited: the map's own copy of one is
+    // hidden meanwhile (false), and goes back to its data (nothing) when the editor lets go.
+    Result<void> tool_set_visible(std::string_view name, std::optional<bool> visible);
 
     // Every object of the loaded map as it stands now, in file order (the state dump).
     struct ObjectInfo {

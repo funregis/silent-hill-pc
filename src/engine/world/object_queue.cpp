@@ -26,7 +26,7 @@ void ObjectModel::set_name(const char* text) {
     for (std::size_t i = 0; text != nullptr && i < sizeof(name) && text[i] != '\0'; ++i) name[i] = text[i];
 }
 
-void ObjectQueue::push(ObjectModel& model, const ObjectPosition& pos, const ObjectRotation& rot) {
+bool ObjectQueue::push(ObjectModel& model, const ObjectPosition& pos, const ObjectRotation& rot) {
     // Geometry units: 1/256 m for the position, quarter steps for the x and z angles.
     const std::int32_t x = pos.x >> 4;
     const std::int32_t y = pos.y >> 4;
@@ -38,10 +38,13 @@ void ObjectQueue::push(ObjectModel& model, const ObjectPosition& pos, const Obje
     // The comparison is against the stored (wrapped) values, as the draw list compares.
     for (int i = 0; i < count_; ++i) {
         const Packed& o = items_[i];
-        if (o.model == &model && o.x == x && o.z == z && o.y == y && o.rx == rx && o.ry == ry && o.rz == rz) return;
+        if (o.model == &model && o.x == x && o.z == z && o.y == y && o.rx == rx && o.ry == ry && o.rz == rz) {
+            return false;
+        }
     }
     items_[count_++] = {&model,        wrap(x, 18),  wrap(y, 14),  wrap(z, 18),
                         wrap(rx, 10),  wrap(ry, 12), wrap(rz, 10), see_through_};
+    return true;
 }
 
 QueuedObject ObjectQueue::at(int i) const {

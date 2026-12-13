@@ -54,6 +54,8 @@ const void* chara_skeleton(int chara);
 
 // Draws the glow sprites of the lamps of the cell in `slot` (effects, not geometry).
 void draw_cell_glows(int slot, int shift);
+// The sprite groups of the collision mods add to the map (trees and bushes of a room a mod builds).
+void draw_added_glows(int shift);
 
 // The depth scale of the frame's ordering-table buckets and the farthest view depth the world draws at `shift`.
 void set_bucket_depth_shift(int shift);

@@ -13,6 +13,7 @@
 #include "engine/camera/camera_host.h"
 #include "engine/camera/view_system.h"
 #include "engine/coop/coop_link.h"
+#include "engine/devtools/tool_mode.h"
 #include "engine/effects/map_lights.h"
 #include "engine/game_state/session.h"
 #include "engine/math/precise_capture.h"
@@ -113,6 +114,10 @@ extern "C" void WorldGfx_CharaModelDraw(std::int32_t chara, void* bones, std::in
                                         std::int32_t unused) {
     (void)unused;
     if (chara == 0) return;
+    if (const sh::devtools::ToolMode& tool = sh::devtools::tool_mode();
+        tool.active && tool.hide_characters && !(chara == kPlayerChara && tool.show_player)) {
+        return;
+    }
     const std::int32_t timer = fade < 0 ? 0 : (fade > kOne ? kOne : fade);
 
     // A multiplayer player placed inside a partner is a ghost until the two step apart, his held item too.

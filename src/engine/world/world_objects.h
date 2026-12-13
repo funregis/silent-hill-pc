@@ -74,6 +74,9 @@ struct WorldObjectDef {
     std::string map_model;
     std::string map_model_cell;
     double map_model_scale = 1.0;
+    // Drawn mirrored across its own x axis ("map_model" "mirror": true): a room of the game laid out the other way
+    // round.
+    bool map_model_mirror = false;
     // Port addition: while the object is drawn, characters are stopped by these cylinders ("collision"). The game's
     // own objects have none: what blocks the way there is the map's collision.
     std::vector<WorldObjectCollider> collision;

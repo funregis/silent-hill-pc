@@ -40,6 +40,7 @@ struct ObjectItemModel {
     std::string area{};
     std::string cell{};
     std::string model{};
+    bool mirror = false;  // drawn mirrored across the model's own x axis
     // What the drawer found: the model's name in the area file, or that the file has none (said once).
     mutable std::string area_model{};
     mutable bool missing = false;
@@ -69,24 +70,31 @@ struct QueuedObject {
 class ObjectQueue {
 public:
     static constexpr int kCapacity = 29;
+    // Objects drawn from an item or another map's model (kItemModelLibrary: the port's additions, the rooms a mod
+    // builds of the game's pieces) have room of their own past the game's 29, so they neither take the game's
+    // places nor are left out where a mod puts many of them.
+    static constexpr int kAddedCapacity = 1024;
 
     // Queues `model` at the pose unless the queue is full or the same model already stands there. `resolve` runs
     // when the model has no library yet; it returns the library (0: not found, the object is not queued).
     template <typename Resolve>
     void add(ObjectModel& model, const ObjectPosition& pos, const ObjectRotation& rot, Resolve&& resolve) {
-        if (count_ >= kCapacity) return;
+        // With the game's places taken, a model not yet looked up is not looked up, as the game's full queue does.
+        if (game_count_ >= kCapacity && model.library != kItemModelLibrary) return;
+        if (count_ - game_count_ >= kAddedCapacity && model.library == kItemModelLibrary) return;
         if (model.library == 0) {
             const int library = resolve(model);
             if (library == 0) return;
             model.library = library;
+            if (count_ - game_count_ >= kAddedCapacity && library == kItemModelLibrary) return;
         }
-        push(model, pos, rot);
+        if (push(model, pos, rot) && model.library != kItemModelLibrary) ++game_count_;
     }
 
     // The see-through share of the objects added from now on (0: solid).
     void set_see_through(float share) { see_through_ = share; }
 
-    void clear() { count_ = 0; }
+    void clear() { count_ = game_count_ = 0; }
     int count() const { return count_; }
     QueuedObject at(int i) const;
 
@@ -94,11 +102,12 @@ public:
     template <typename Draw>
     void drain(Draw&& draw) {
         for (int i = 0; i < count_; ++i) draw(at(i));
-        count_ = 0;
+        count_ = game_count_ = 0;
     }
 
 private:
-    void push(ObjectModel& model, const ObjectPosition& pos, const ObjectRotation& rot);
+    // False when the same model already stands there.
+    bool push(ObjectModel& model, const ObjectPosition& pos, const ObjectRotation& rot);
 
     struct Packed {
         ObjectModel* model;
@@ -106,8 +115,9 @@ private:
         std::int32_t rx, ry, rz;  // stored 10, 12, 10 bits wide (x and z in quarter steps)
         float see_through;
     };
-    Packed items_[kCapacity] = {};
+    Packed items_[kCapacity + kAddedCapacity] = {};
     int count_ = 0;
+    int game_count_ = 0;  // of them, the game's own
     float see_through_ = 0;
 };
 

@@ -178,12 +178,14 @@ constexpr float kNearPlane = 8.0f;  // view units: geometry nearer than ~3 cm is
 // mark on an overlay keeps winning against it.
 constexpr float kOverlayLift = 0.25f;
 static_assert(kOverlayLift * kMaxOverlayLayer < kWorldDepthBias * 0.7f);
-// Pipeline kinds: posed meshes are drawn two-sided, cells and objects one-sided, their overlays one-sided; every
-// kind writes the fragment's own depth.
+// Pipeline kinds: posed meshes are drawn two-sided, cells and objects one-sided, their overlays one-sided, mirrored
+// objects one-sided with the other face culled (their winding is turned round); every kind writes the fragment's own
+// depth.
 constexpr int kNoCull = 0;
 constexpr int kCullBack = 1;
 constexpr int kOverlay = 2;
-constexpr int kPipelineKinds = 3;
+constexpr int kCullFront = 3;
+constexpr int kPipelineKinds = 4;
 constexpr int kCellUnits = 40 * 256;
 
 // An axis-aligned box in a mesh's own space; lo > hi: empty.
@@ -1052,7 +1054,7 @@ Result<std::unique_ptr<SceneRenderer>> SceneRenderer::create(Device& device, Tex
             p.vertexShader = impl->vs;
             p.fragmentShader = colour_fs;
             p.vertexLayout = {sizeof(GpuVertex), kAttributes};
-            p.cull = cull ? CullMode::Back : CullMode::None;
+            p.cull = !cull ? CullMode::None : kind == kCullFront ? CullMode::Front : CullMode::Back;
             p.frontFace = FrontFace::CounterClockwise;
             p.colorFormat = color_format;
             p.hasDepthStencil = true;
@@ -1647,7 +1649,7 @@ Result<void> SceneRenderer::draw(RenderPass& pass, const Frame& frame, const Vie
             vsb.misc[3] = lift;
             pass.pushUniforms(ShaderStage::Vertex, 0, std::as_bytes(std::span(&vsb, 1)));
         }
-        return r.layer > 0 ? kOverlay : kCullBack;
+        return r.layer > 0 ? kOverlay : !casters && vo.active && vo.two_sided ? kNoCull : kCullBack;
     };
 
     if (item >= kObjectItem) {
@@ -1685,12 +1687,19 @@ Result<void> SceneRenderer::draw(RenderPass& pass, const Frame& frame, const Vie
         pass.bindVertexBuffer(g.vertices, 0);
         pass.bindIndexBuffer(g.indices, IndexType::U32, 0);
         const int level = index < im.object_levels.size() ? im.object_levels[index] : 0;
+        // A mirrored object turns its winding round: its other face is culled, so that what the game sees through
+        // from behind (a wall, a cupboard between a fixed camera and the room) stays unseen.
+        const auto& w = o.rot;
+        const bool mirrored = w[0] * (w[4] * w[8] - w[5] * w[7]) - w[1] * (w[3] * w[8] - w[5] * w[6]) +
+                                  w[2] * (w[3] * w[7] - w[4] * w[6]) <
+                              0.0;
         for (int semi = 0; semi < 2; ++semi) {
             for (const CellRange& r : g.mesh->ranges) {
                 const CellMaterial& m = g.mesh->materials[static_cast<std::size_t>(r.material)];
                 if (skip_range(semi, m)) continue;
                 const int b = semi == 1 ? static_cast<int>(m.blend) : 0;
-                const bool up = use(layer_kind(r), b, level);
+                const int kind = layer_kind(r);
+                const bool up = use(mirrored && kind != kNoCull ? kCullFront : kind, b, level);
                 const TextureH tex = shown(m, g.textures[static_cast<std::size_t>(r.material)]);
                 const float texels = m.semi_transparent ? (semi == 1 ? 2.0f : 1.0f) : 0.0f;
                 material(static_cast<float>(b), static_cast<bool>(tex), tex, texels);

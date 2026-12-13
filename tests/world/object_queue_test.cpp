@@ -70,6 +70,31 @@ SH_TEST(object_queue_resolves_once_and_caps) {
     SH_CHECK(drawn == ObjectQueue::kCapacity && q.count() == 0);
 }
 
+// Objects of item or other maps' models queue past the game's 29, in a room of their own.
+SH_TEST(object_queue_added_models_have_room_of_their_own) {
+    ObjectQueue q;
+    const auto resolve = [](ObjectModel&) { return 4; };
+    ObjectModel game[30], added[40];
+    for (int i = 0; i < 30; ++i) {
+        game[i] = model_named("ROCK", 0);
+        q.add(game[i], {i * 16, 0, 0}, {0, 0, 0}, resolve);
+    }
+    for (int i = 0; i < 40; ++i) {
+        added[i] = model_named("CHAIR", kItemModelLibrary);
+        q.add(added[i], {i * 16, 0, 0}, {0, 0, 0}, resolve);
+    }
+    SH_CHECK(q.count() == ObjectQueue::kCapacity + 40);
+    q.clear();
+    for (int i = 0; i < ObjectQueue::kAddedCapacity + 5; ++i) {
+        ObjectModel& m = added[i % 40];
+        q.add(m, {i * 16, 0, 0}, {0, 0, 0}, resolve);
+    }
+    SH_CHECK(q.count() == ObjectQueue::kAddedCapacity);
+    // The game's places stay its own.
+    q.add(game[0], {0, 0, 0}, {0, 0, 0}, resolve);
+    SH_CHECK(q.count() == ObjectQueue::kAddedCapacity + 1);
+}
+
 // The cell stream has 256 resident slots: a model of a cell in slot 200 (library 3 + 200) keeps its library.
 SH_TEST(object_queue_keeps_a_cell_slot_past_the_signed_byte) {
     ObjectQueue q;
