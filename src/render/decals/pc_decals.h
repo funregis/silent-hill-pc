@@ -6,8 +6,9 @@
 // When a player firearm ray ends on world geometry (not a character), the combat module hands the hit point, the
 // bullet direction and the ray's start here; a ray that ends on nothing is handed over whole, and marks the first
 // drawn surface on its way (the collision has walls only: a floor, or a model without collision, stops no ray). The
-// mark is laid on the drawn surface found along the shot at that point (render/scene/surface_query.h): turned by its
-// normal, cut to it where the surface ends under the mark, and left out where the bullet met a cut-out or glass texel.
+// mark is laid on the drawn surface found along the shot at that point (render/scene/surface_query.h; where nothing
+// is drawn there, on the way to it or behind it: shot_search.h): turned by its normal, cut to it where the surface
+// ends under the mark; a cut-out or glass texel is not a surface.
 // Decals stay until the map changes, at most 64 (the oldest is overwritten). The picture is made by the engine
 // (bullet_hole.h): a sheet of sixteen holes on a sheet of the replacement pictures; the hit point picks the hole, its
 // turn and its size.

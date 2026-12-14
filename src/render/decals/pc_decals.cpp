@@ -23,6 +23,7 @@
 #include "engine/math/view_projection.h"
 #include "engine/world/world_atmosphere.h"
 #include "render/decals/bullet_hole.h"
+#include "render/decals/shot_search.h"
 #include "render/draw3d/draw3d.h"
 #include "render/game_view.h"
 #include "render/scene/scene.h"
@@ -37,11 +38,8 @@ constexpr int kMaxDecals = 64;
 constexpr std::int32_t q12(float x) { return static_cast<std::int32_t>(x * 4096.0f); }
 constexpr float kHalf = 0.075f * 4096.0f;         // nominal quad half-extent (7.5 cm: the hole, its chips, the soot)
 constexpr std::int32_t kLift = q12(0.004f);       // off the surface, so the mark's corners stay in front of it
-// Where the drawn surface is looked for along the shot, around the collision's hit point (scene units, 256 per
-// metre), and how far around the found point its triangles are collected (more than the largest mark's half-diagonal).
-constexpr double kSearchBefore = 128.0;
-constexpr double kSearchPast = 256.0;
-constexpr double kMuzzle = 102.0;  // a shot that met no collision is searched from here on: past the hand
+// How far around the found point of the drawn surface its triangles are collected (more than the largest mark's
+// half-diagonal).
 constexpr double kPatchRadius = 48.0;
 constexpr double kEdgeSlack = 0.3;     // a sample this far outside every triangle is still on the surface
 constexpr double kMinPartArea = 1.0;   // slivers of a clipped mark are not worth a polygon
@@ -174,33 +172,22 @@ void BulletDecals::add(const DecalPoint& hit, const DecalPoint& direction, const
         return;
     }
     const sh::scene::SurfaceVec flown = {at[0] - origin.x * q8, at[1] - origin.y * q8, at[2] - origin.z * q8};
-    const double before = std::min(kSearchBefore, std::sqrt(flown[0] * flown[0] + flown[1] * flown[1] + flown[2] * flown[2]));
-    sh::scene::SurfaceVec from, to;
-    for (std::size_t k = 0; k < 3; ++k) {
-        dir[k] /= length;
-        from[k] = at[k] - dir[k] * before;
-        to[k] = at[k] + dir[k] * kSearchPast;
+    const double flight = std::sqrt(flown[0] * flown[0] + flown[1] * flown[1] + flown[2] * flown[2]);
+    for (double& c : dir) {
+        c /= length;
     }
-    // Nothing solid there (the bullet met a hole of a fence's or a grate's texture, glass, or a wall that is not
-    // drawn): no mark.
-    const std::optional<sh::scene::SurfaceHit> surface = sh::scene::solid_surface_on_segment(from, to, kPatchRadius);
+    // Nothing solid anywhere along it (a wall that is not drawn, with nothing behind it): no mark. A bullet that
+    // met a hole of a fence's or a grate's texture, or glass, marks what stands behind.
+    const std::optional<sh::scene::SurfaceHit> surface = stopped_shot_surface(flight, [&](double from, double to) {
+        sh::scene::SurfaceVec a, b;
+        for (std::size_t k = 0; k < 3; ++k) {
+            a[k] = at[k] + dir[k] * (from - flight);
+            b[k] = at[k] + dir[k] * (to - flight);
+        }
+        return sh::scene::solid_surface_on_segment(a, b, kPatchRadius);
+    });
     if (surface) {
         lay(*surface, hit);
-        return;
-    }
-    // The drawn wall may stand well before the collision's (a mod's wall line laid behind its model): then the mark
-    // is on the first thing drawn along the stretch the shot flew before the place searched.
-    const double flight = std::sqrt(flown[0] * flown[0] + flown[1] * flown[1] + flown[2] * flown[2]);
-    if (flight <= kMuzzle + before) {
-        return;
-    }
-    sh::scene::SurfaceVec start;
-    for (std::size_t k = 0; k < 3; ++k) {
-        start[k] = at[k] - dir[k] * (flight - kMuzzle);
-    }
-    if (const std::optional<sh::scene::SurfaceHit> early =
-            sh::scene::solid_surface_on_segment(start, from, kPatchRadius)) {
-        lay(*early, hit);
     }
 }
 
@@ -213,12 +200,12 @@ std::optional<DecalPoint> BulletDecals::add_along(const DecalPoint& origin, cons
     const sh::scene::SurfaceVec to = {from[0] + segment.x * q8, from[1] + segment.y * q8, from[2] + segment.z * q8};
     const double length = std::sqrt((to[0] - from[0]) * (to[0] - from[0]) + (to[1] - from[1]) * (to[1] - from[1]) +
                                     (to[2] - from[2]) * (to[2] - from[2]));
-    if (length <= kMuzzle) {
+    if (length <= kShotMuzzle) {
         return std::nullopt;
     }
     // Past the hand and what it holds, which are drawn things too.
     for (std::size_t k = 0; k < 3; ++k) {
-        from[k] += (to[k] - from[k]) * kMuzzle / length;
+        from[k] += (to[k] - from[k]) * kShotMuzzle / length;
     }
     const std::optional<sh::scene::SurfaceHit> surface = sh::scene::solid_surface_on_segment(from, to, kPatchRadius);
     if (!surface) {
