@@ -2224,7 +2224,6 @@ void draw_main_panel() {
             ImGui::SetTooltip(
                 "a camera standing where the view is now, keeping the clicked point in the picture,\n"
                 "on while the character is within 3 m of the point (drag the zone's corners)");
-        ImGui::SameLine();
         if (ImGui::Button("room")) ask_room_area(at);
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
             ImGui::SetTooltip(

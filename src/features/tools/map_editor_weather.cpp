@@ -127,8 +127,9 @@ bool room_combo(const char* label, int* room) {
         ImGui::EndCombo();
     }
     if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("The room number decides the sounds and footsteps of the place, and the weather where no\n"
-                          "weather zone says otherwise: an interior room of the map hides the snow and the rain.");
+        ImGui::SetTooltip(
+            "The room number decides the sounds and footsteps of the place, and the weather where no\n"
+            "weather zone says otherwise: an interior room of the map hides the snow and the rain.");
     return changed;
 }
 
@@ -208,9 +209,10 @@ void draw_asking() {
             room_combo("room", &s_ask.number);
             ImGui::Checkbox("no weather here", &s_ask.no_weather);
             if (ImGui::IsItemHovered())
-                ImGui::SetTooltip("Also makes a weather zone \"no weather inside\" over the same rectangle\n"
-                                  "(%s_weather): the zone decides the weather, the room number the sounds.",
-                                  s_ask.name);
+                ImGui::SetTooltip(
+                    "Also makes a weather zone \"no weather inside\" over the same rectangle\n"
+                    "(%s_weather): the zone decides the weather, the room number the sounds.",
+                    s_ask.name);
         } else {
             ImGui::SetNextItemWidth(360);
             ImGui::Combo("kind", &s_ask.kind, kKindWords, 4);
@@ -257,7 +259,7 @@ void name_row(const me::Item& it) {
 
 // The four edges of a rectangle as numbers.
 void edge_rows(const me::Item& it) {
-    static constexpr const char* kEdges[] = {"west edge (x)", "north edge (z)", "east edge (x)", "south edge (z)"};
+    static constexpr const char* kEdges[] = {"edge at the low x", "edge at the low z", "edge at the high x", "edge at the high z"};
     double v[4] = {it.points[0][0], it.points[0][1], it.points[1][0], it.points[1][1]};
     for (int i = 0; i < 4; ++i) {
         if (!ImGui::DragScalar(kEdges[i], ImGuiDataType_Double, &v[i], static_cast<float>(state().step * 0.2), nullptr,
@@ -273,8 +275,9 @@ void edge_rows(const me::Item& it) {
 
 void opening_rows(const me::Item& it) {
     ImGui::SeparatorText("openings: windows and doors");
-    ImGui::TextWrapped("From inside a zone without weather the snow and the rain outside are seen only through its "
-                       "openings: a line along the window or the door, on the zone's wall.");
+    ImGui::TextWrapped(
+        "From inside a zone without weather the snow and the rain outside are seen only through its "
+        "openings: a line along the window or the door, on the zone's wall.");
     int remove = -1;
     for (std::size_t i = 0; i < it.openings.size(); ++i) {
         const std::array<double, 4>& o = it.openings[i];
@@ -300,7 +303,8 @@ void opening_rows(const me::Item& it) {
     }
 }
 
-void box(Draw3D& d, const me::Point& a, const me::Point& b, double top, double bottom, const Color& color, float width) {
+void box(Draw3D& d, const me::Point& a, const me::Point& b, double top, double bottom, const Color& color,
+         float width) {
     const double xs[4] = {a[0], b[0], b[0], a[0]}, zs[4] = {a[1], a[1], b[1], b[1]};
     for (int i = 0; i < 4; ++i) {
         const int n = (i + 1) % 4;
@@ -334,7 +338,8 @@ void ask_room_area(const me::Point& at) {
     s_ask.b = {at[0] + 5, at[1] + 5};
     put(s_ask.name, sizeof(s_ask.name), free_name("room"));
     const sh::maps::MapRuntime& map = sh::maps::map_runtime();
-    const int here = map.has_rooms() ? map.room_at(static_cast<int>(at[0] * 4096.0), static_cast<int>(at[1] * 4096.0)) : 0;
+    const int here =
+        map.has_rooms() ? map.room_at(static_cast<int>(at[0] * 4096.0), static_cast<int>(at[1] * 4096.0)) : 0;
     const int inside = over_a_placed_model(at) ? interior_like_nearest(at) : 0;
     s_ask.number = inside > 0 ? inside : here > 0 ? here : 1;
 }
@@ -381,8 +386,8 @@ bool weather_pick(const Pick& pick) {
     std::vector<std::array<double, 4>> lines = zone->openings;
     lines.push_back({p[0][0], p[0][2], p[1][0], p[1][2]});
     const Result<void> done = doc()->set_openings(zone->key, lines);
-    s.status = done ? "an opening of " + zone->id + ": the weather outside is seen through it from inside"
-                    : done.error();
+    s.status =
+        done ? "an opening of " + zone->id + ": the weather outside is seen through it from inside" : done.error();
     return true;
 }
 
@@ -397,7 +402,8 @@ void weather_overlay(Draw3D& d) {
         for (const me::Vec3& p : state().pending) d.knob(v3(p), 8.0f, kOpeningColor);
     if (s_ask.open && !s_ask.room) {
         const double ground = s_ask.limit ? s_ask.bottom : shown_ground();
-        box(d, s_ask.a, s_ask.b, s_ask.limit ? s_ask.top : ground - kShownHeight, ground, kKindColors[s_ask.kind], 2.0f);
+        box(d, s_ask.a, s_ask.b, s_ask.limit ? s_ask.top : ground - kShownHeight, ground, kKindColors[s_ask.kind],
+            2.0f);
     }
 }
 
@@ -448,16 +454,17 @@ void area_rows(const me::Item& it) {
                 const auto added = d.add_weather(it.points[0], it.points[1], it.id + "_weather", "none");
                 return added ? Result<void>::ok() : Result<void>::fail(added.error());
             }()
-                                           : d.remove(twin);
-            state().status = !done ? done.error()
+                : d.remove(twin);
+            state().status = !done  ? done.error()
                              : none ? "the weather zone " + it.id + "_weather keeps the snow and the rain out of it"
                                     : "its weather zone is gone: the room number decides the weather again";
         }
         if (ImGui::IsItemHovered())
-            ImGui::SetTooltip("A weather zone \"no weather inside\" over the same rectangle (%s_weather, in the list\n"
-                              "of weather zones: its openings and heights are set there). The zone decides the\n"
-                              "weather; the room number decides the sounds and footsteps.",
-                              it.id.c_str());
+            ImGui::SetTooltip(
+                "A weather zone \"no weather inside\" over the same rectangle (%s_weather, in the list\n"
+                "of weather zones: its openings and heights are set there). The zone decides the\n"
+                "weather; the room number decides the sounds and footsteps.",
+                it.id.c_str());
         if (none) {
             ImGui::SameLine();
             if (ImGui::SmallButton("select its zone")) select({twin});
@@ -483,7 +490,8 @@ void area_rows(const me::Item& it) {
     me::Point h = it.height.value_or(me::Point{shown_ground() - kShownHeight, shown_ground() + 0.5});
     bool set = ImGui::Checkbox("only between two heights", &limit);
     if (limit) {
-        set = ImGui::DragScalar("top (y, up is -)", ImGuiDataType_Double, &h[0], 0.05f, nullptr, nullptr, "%.2f") || set;
+        set =
+            ImGui::DragScalar("top (y, up is -)", ImGuiDataType_Double, &h[0], 0.05f, nullptr, nullptr, "%.2f") || set;
         set = ImGui::DragScalar("bottom", ImGuiDataType_Double, &h[1], 0.05f, nullptr, nullptr, "%.2f") || set;
     }
     if (set && (!limit || h[0] < h[1])) {
@@ -496,9 +504,10 @@ void area_rows(const me::Item& it) {
     if (ImGui::Checkbox("on when the map loads", &enabled)) (void)d.set_weather_enabled(it.key, enabled);
     if (ImGui::IsItemHovered()) {
         const std::string flag = sw::zone_flag(it.id, it.enabled ? "off" : "on");
-        ImGui::SetTooltip("A script switches the zone with sh.weather.zone_set_enabled(\"%s\", true or false);\n"
-                          "the state is the event flag %s, saved and shared in multiplayer.",
-                          it.id.c_str(), flag.c_str());
+        ImGui::SetTooltip(
+            "A script switches the zone with sh.weather.zone_set_enabled(\"%s\", true or false);\n"
+            "the state is the event flag %s, saved and shared in multiplayer.",
+            it.id.c_str(), flag.c_str());
     }
     for (const char* field : {"enabled_when", "disabled_when"}) {
         static char text[2][192];
@@ -516,9 +525,10 @@ void area_rows(const me::Item& it) {
             state().status = done ? std::string(field) + " set" : done.error();
         }
         if (ImGui::IsItemHovered())
-            ImGui::SetTooltip("\"%s\": event flag names in full (\"%s:night_fell\"), several divided by spaces;\n"
-                              "Enter sets them. The zone follows the story with no script.",
-                              field, state().mod_id.c_str());
+            ImGui::SetTooltip(
+                "\"%s\": event flag names in full (\"%s:night_fell\"), several divided by spaces;\n"
+                "Enter sets them. The zone follows the story with no script.",
+                field, state().mod_id.c_str());
     }
     opening_rows(it);
 }

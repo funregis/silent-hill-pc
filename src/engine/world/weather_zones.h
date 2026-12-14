@@ -38,10 +38,10 @@ const char* zone_kind_name(ZoneKind kind);
 std::optional<ZoneKind> zone_kind_of(std::string_view name);
 
 struct WeatherZone {
-    std::string id;                        // "<mod id>:<name>"
+    std::string id;                               // "<mod id>:<name>"
     std::int32_t x0 = 0, z0 = 0, x1 = 0, z1 = 0;  // Q12, x0 < x1, z0 < z1
-    bool has_height = false;               // false: every height
-    std::int32_t top = 0, bottom = 0;      // Q12, y down: top < bottom
+    bool has_height = false;                      // false: every height
+    std::int32_t top = 0, bottom = 0;             // Q12, y down: top < bottom
     // What the flags say now (WeatherZones::follow_flags); `listed_*` is what the file says.
     ZoneKind kind = ZoneKind::None;
     bool enabled = true;
@@ -73,9 +73,10 @@ Result<std::vector<WeatherZone>> parse_weather_zones(std::string_view json_text)
 enum class ZoneVerdict : std::uint8_t {
     Rooms,  // no zone has a say: the map's rooms decide, as on a map without zones
     Hide,
-    Show,   // drawn, whatever the room hides
+    Show,  // drawn, whatever the room hides
 };
-ZoneVerdict zone_verdict(std::span<const WeatherZone> zones, bool snow, const ZonePoint& point, const ZonePoint& camera);
+ZoneVerdict zone_verdict(std::span<const WeatherZone> zones, bool snow, const ZonePoint& point,
+                         const ZonePoint& camera);
 
 // The zones of the loaded map.
 class WeatherZones {

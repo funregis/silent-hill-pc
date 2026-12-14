@@ -125,7 +125,8 @@ Result<std::vector<WeatherZone>> parse_weather_zones(std::string_view json_text)
     return R::ok(std::move(out));
 }
 
-ZoneVerdict zone_verdict(std::span<const WeatherZone> zones, bool snow, const ZonePoint& point, const ZonePoint& camera) {
+ZoneVerdict zone_verdict(std::span<const WeatherZone> zones, bool snow, const ZonePoint& point,
+                         const ZonePoint& camera) {
     if (zones.empty()) return ZoneVerdict::Rooms;
     // The last listed zone a place is in speaks for it.
     const WeatherZone* of_point = nullptr;

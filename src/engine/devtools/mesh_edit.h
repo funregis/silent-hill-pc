@@ -210,7 +210,8 @@ std::vector<std::uint8_t> write_glb(const Mesh& m, std::string_view name);
 // Whole-mesh steps: small meshes, simple and exact.
 class History {
 public:
-    explicit History(Mesh mesh = {}) : mesh_(std::move(mesh)) {}
+    History() = default;
+    explicit History(Mesh mesh) : mesh_(std::move(mesh)) {}
     const Mesh& mesh() const { return mesh_; }
     // The mesh to change; the state before is kept as a step. Steps of one drag (`gesture` the same, not 0) fold.
     Mesh& edit(std::string label, int gesture = 0);
