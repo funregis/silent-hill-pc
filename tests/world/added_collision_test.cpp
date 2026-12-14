@@ -238,3 +238,82 @@ SH_TEST(added_collision_reads_outline_and_edges) {
     SH_CHECK(!sh::convert::mapdata::read_added_solids(
         R"({"solids": [{"id": "m:room", "floor": [0, 0, 1, 1], "outline": [[1, 0, 1], [4, 0, 2]]}]})", warnings));
 }
+
+SH_TEST(added_collision_crowded_cell_is_cut_into_parts_and_loses_nothing) {
+    // One 40 m map cell (x 0..40, z -280..-240) with more walls and floors than a cell can number: 200 walls a
+    // metre long and 300 floors a metre square, each at a height of its own. The ones made last are in the game
+    // like the first.
+    std::vector<w::AddedWall> walls;
+    for (int i = 0; i < 200; ++i) {
+        const double x = 1.5 + (i % 20) * 1.9, z = -278.5 + (i / 20) * 3.9;
+        walls.push_back({{{m(x), m(z)}, {m(x), m(z + 1.0)}}, m(-2.5)});
+    }
+    std::vector<w::AddedFloor> floors;
+    for (int i = 0; i < 300; ++i) {
+        const int x = i % 20 * 2, z = -280 + i / 20 * 2;
+        floors.push_back({m(x), m(z), m(x + 1), m(z + 1), -16 * (i + 1), 3});  // heights the cell keeps exactly
+    }
+    std::vector<std::string> problems;
+    std::vector<w::AddedCell> cells = w::build_added_cells(floors, walls, problems);
+    SH_CHECK(problems.empty());
+    SH_CHECK(cells.size() > 1);
+    // The parts tile the cell: no point of it is in two of them.
+    const auto part_at = [&cells](std::int32_t x, std::int32_t z) {
+        w::AddedCell* found = nullptr;
+        int count = 0;
+        for (w::AddedCell& a : cells) {
+            const std::int32_t dx = (x >> 4) - a.origin_x, dz = (z >> 4) - a.origin_z;
+            if (dx < 0 || dz < 0 || dx >= a.cell.square_size * a.cell.columns ||
+                dz >= a.cell.square_size * a.cell.rows)
+                continue;
+            found = &a;
+            ++count;
+        }
+        return count == 1 ? found : nullptr;
+    };
+    for (const w::AddedCell& a : cells) {
+        SH_CHECK(a.cell.edges.size() <= 127 && a.cell.floors.size() <= 255);
+        SH_CHECK(a.cell.squares.size() == static_cast<std::size_t>(a.cell.columns) * a.cell.rows + 1);
+    }
+    // Every floor gives its own height in its middle.
+    int grounded = 0;
+    for (int i = 0; i < 300; ++i) {
+        const std::int32_t x = m(i % 20 * 2 + 0.5), z = m(-280 + i / 20 * 2 + 0.5);
+        w::AddedCell* a = part_at(x, z);
+        if (a == nullptr) continue;
+        const w::PlacedCell placed{&a->cell, a->origin_x, a->origin_z};
+        const w::GroundSample g = w::sample_ground(&placed, w::VisitLedger{&a->pass, a->marks}, x, z, 1);
+        grounded += g.height == -16 * (i + 1) && g.ground_type == 3;
+    }
+    SH_CHECK(grounded == 300);
+    // Every wall stops a walker who comes at its middle from the west, also one that stands on a line between parts.
+    std::vector<w::ActiveCell> active_cells;
+    for (w::AddedCell& a : cells) active_cells.push_back(active(a));
+    int stopped = 0;
+    for (int i = 0; i < 200; ++i) {
+        const double x = 1.5 + (i % 20) * 1.9, z = -278.5 + (i / 20) * 3.9;
+        w::MoveCylinder cyl;
+        cyl.position = w::Vec3{m(x - 0.6), 0, m(z + 0.5)};
+        cyl.bottom = 0;
+        cyl.top = -6000;
+        cyl.radius = m(0.3);
+        cyl.collision_state = 1;
+        const w::MoveResult r =
+            w::move_cylinder(cyl, w::Vec3{m(1.0), 0, 0}, active_cells, {}, {}, {}, 0xFFFF, w::MoveOptions{});
+        stopped += r.offset.x < m(0.5);
+    }
+    SH_CHECK(stopped == 200);
+}
+
+SH_TEST(added_collision_says_what_a_part_cannot_hold) {
+    // 200 walls through one point cannot be cut apart: the smallest part holds 127 and names how many it left out.
+    std::vector<w::AddedWall> walls;
+    for (int i = 0; i < 200; ++i) walls.push_back({{{m(10), m(-260)}, {m(10.5 + i * 0.001), m(-259.5)}}, m(-2.5)});
+    std::vector<std::string> problems;
+    const std::vector<w::AddedCell> cells = w::build_added_cells({}, walls, problems);
+    SH_CHECK(!problems.empty());
+    SH_CHECK(std::any_of(problems.begin(), problems.end(), [](const std::string& p) {
+        return p.find("more than 127 walls; 73 left out") != std::string::npos &&
+               p.find("5 m square") != std::string::npos;
+    }));
+}

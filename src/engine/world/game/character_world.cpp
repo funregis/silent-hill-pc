@@ -111,6 +111,11 @@ MoverRules mover_rules(int chara_id) {
     return rules;
 }
 
+std::vector<std::string>& added_problems() {
+    static std::vector<std::string> problems;
+    return problems;
+}
+
 // The collision mods add to the running map (mod_collision.json), built again when the map's data is loaded anew.
 std::vector<AddedCell>& added_cells() {
     static std::vector<AddedCell> cells;
@@ -132,7 +137,8 @@ std::vector<AddedCell>& added_cells() {
                 walls.push_back(AddedWall{s.line, s.y});
             }
         }
-        std::vector<std::string> problems;
+        std::vector<std::string>& problems = added_problems();
+        problems.clear();
         cells = build_added_cells(floors, walls, problems, glows);
         for (const std::string& p : problems) {
             log_line(1, "[WORLD] maps/" + map.name() + "/mod_collision.json: " + p);
@@ -675,6 +681,11 @@ GroundSample peek_ground(std::int32_t x, std::int32_t z) {
 
 void log_world_stats() {
     log_line(0, world().stats_line());
+}
+
+std::vector<std::string> added_collision_problems() {
+    (void)added_cells();
+    return added_problems();
 }
 
 void each_added_glow(const std::function<void(std::int32_t, std::int32_t, std::int32_t, int)>& fn) {

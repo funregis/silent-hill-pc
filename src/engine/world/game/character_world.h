@@ -15,6 +15,7 @@
 #include <cstdint>
 #include <functional>
 #include <span>
+#include <string>
 #include <vector>
 
 #include "engine/entities/character_record.h"
@@ -84,6 +85,9 @@ bool ground_known(std::int32_t x, std::int32_t z);
 bool cell_has_collision(std::int32_t x, std::int32_t z);
 // The ceiling a mod gives the floor of its own under a point (mod_collision.json "ceiling", Q12 world, y down).
 bool added_ceiling_at(std::int32_t x, std::int32_t z, std::int32_t* y);
+// What of the collision mods add to the running map could not be built into cells and takes no part in the game
+// (added_collision.h): one line per case, empty when all of it is there.
+std::vector<std::string> added_collision_problems();
 // The sprite groups of the collision mods add to the map (mod_collision.json "glow"): x, y, z (Q8 world) and kind.
 void each_added_glow(const std::function<void(std::int32_t, std::int32_t, std::int32_t, int)>& fn);
 
