@@ -503,30 +503,75 @@ Generated collision_from_triangles(std::span<const Vec3> points, std::span<const
                 straight =
                     straight && std::abs(cross2(rx, rz, m[0] - origin[0], m[2] - origin[2])) <= 0.25 * (b1 - b0) + 0.05;
             if (!straight) continue;
-            double mean_a = 0.0, mean_y = 0.0, aa = 0.0, ay = 0.0;
-            for (const Vec3& m : middles) {
-                mean_a += ((m[0] - origin[0]) * rx + (m[2] - origin[2]) * rz) / static_cast<double>(middles.size());
-                mean_y += m[1] / static_cast<double>(middles.size());
-            }
-            for (const Vec3& m : middles) {
-                const double a = (m[0] - origin[0]) * rx + (m[2] - origin[2]) * rz - mean_a;
-                aa += a * a, ay += a * (m[1] - mean_y);
-            }
-            const double slope = aa > 1e-9 ? ay / aa : 0.0;
-            // Under the treads, touching each where the next riser stands: the ramp starts level with the floor at
-            // the foot. A walker does not step onto a lip, so a ramp over the steps' edges could not be entered.
-            double under = -1e30;
-            for (const int t : flight)
-                for (const Vec3& p : regions[static_cast<std::size_t>(t)].outline) {
-                    const double a = (p[0] - origin[0]) * rx + (p[2] - origin[2]) * rz;
-                    under = std::max(under, p[1] - (mean_y + slope * (a - mean_a)));
+            // The ramp joins the floors the flight connects: its foot is the foot of the first riser at the height
+            // of the floor below, its head the top of the last riser, on the edge of the floor above at that floor's
+            // height. So the risers are what is counted, one more than the treads between the two floors; the plane
+            // passes under the front of each tread and over its back, by a riser at most.
+            const auto along = [&](const Vec3& p) { return (p[0] - origin[0]) * rx + (p[2] - origin[2]) * rz; };
+            const auto beside = [&](double a, double tread_y, bool above) {
+                // The floor just past that end of the flight, a riser lower (higher) than the tread there.
+                Near best;
+                int of = -1;
+                for (const double b : {(b0 + b1) * 0.5, b0 * 0.75 + b1 * 0.25, b0 * 0.25 + b1 * 0.75}) {
+                    const double x = origin[0] + rx * a - rz * b, z = origin[2] + rz * a + rx * b;
+                    for (std::size_t i = 0; i < regions.size(); ++i) {
+                        const Region& r = regions[i];
+                        if (!r.keep || std::find(flight.begin(), flight.end(), static_cast<int>(i)) != flight.end())
+                            continue;
+                        const Near n = near_floor(r, x, z, 0.1);
+                        if (!n.found) continue;
+                        const double gain = above ? tread_y - n.height : n.height - tread_y;
+                        if (gain < 0.04 || gain > 0.45) continue;
+                        // The nearest in height: the ground at the foot, not a cellar under it.
+                        if (!best.found || std::abs(n.height - tread_y) < std::abs(best.height - tread_y))
+                            best = n, of = static_cast<int>(i);
+                    }
+                    if (best.found) break;
                 }
+                return std::pair<Near, int>{best, of};
+            };
+            const double first_y = middles.front()[1], last_y = middles.back()[1];
+            const double rise = (first_y - last_y) / static_cast<double>(flight.size() - 1);
+            int risers = static_cast<int>(flight.size()) - 1;
+            double foot_y = first_y + rise, head_y = last_y;
+            if (const auto [below, of] = beside(a0 - 0.05, first_y, false); below.found) foot_y = below.height;
+            // A flight on ground of another model: its first riser is taken to be like the others.
+            ++risers;
+            if (const auto [above, of] = beside(a1 + 0.05, last_y, true); above.found) {
+                head_y = above.height;
+                ++risers;
+                // Its head is the edge of that floor, not the back of the tread that may run a little under it.
+                double edge = 1e30;
+                for (const Vec3& p : regions[static_cast<std::size_t>(of)].outline) edge = std::min(edge, along(p));
+                if (std::abs(edge - a1) < 0.1) a1 = edge;
+            } else {
+                // Nothing higher behind the last tread: it is the floor the flight comes up to, and stays one.
+                const Region& top = regions[static_cast<std::size_t>(flight.back())];
+                double front = 1e30;
+                for (const Vec3& p : top.outline) front = std::min(front, along(p));
+                a1 = front;
+                flight.pop_back();
+            }
+            if (a1 - a0 < 0.1) continue;
+            const double slope = (head_y - foot_y) / (a1 - a0);
             const auto corner = [&](double a, double b) {
-                return Vec3{origin[0] + rx * a - rz * b, mean_y + slope * (a - mean_a) + under,
-                            origin[2] + rz * a + rx * b};
+                return Vec3{origin[0] + rx * a - rz * b, foot_y + slope * (a - a0), origin[2] + rz * a + rx * b};
             };
             Region ramp;
             ramp.outline = {corner(a0, b0), corner(a1, b0), corner(a1, b1), corner(a0, b1)};
+            // Each corner takes the height of the floor it touches there: ground is not quite level from one corner
+            // of the foot to the other.
+            for (Vec3& c : ramp.outline) {
+                double off = 0.03;
+                const double y = c[1];
+                for (std::size_t i = 0; i < regions.size(); ++i) {
+                    const Region& r = regions[i];
+                    if (!r.keep || std::find(flight.begin(), flight.end(), static_cast<int>(i)) != flight.end())
+                        continue;
+                    const Near n = near_floor(r, c[0], c[2], 0.1);
+                    if (n.found && std::abs(n.height - y) < off) off = std::abs(n.height - y), c[1] = n.height;
+                }
+            }
             ramp.edges = {1, 0, 1, 0};
             Vec3 n{slope * rx, -1.0, slope * rz};
             const double len = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
@@ -535,7 +580,7 @@ Generated collision_from_triangles(std::span<const Vec3> points, std::span<const
             ramp.area = (a1 - a0) * (b1 - b0);
             ramp.measure();
             ramp.kind = FloorKind::Stairs;
-            ramp.steps = static_cast<int>(flight.size());
+            ramp.steps = risers;
             for (const int t : flight) {
                 taken.insert(t);
                 regions[static_cast<std::size_t>(t)].keep = false;

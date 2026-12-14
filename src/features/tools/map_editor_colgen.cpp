@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -50,8 +51,9 @@ constexpr const char* kKindName[kKinds] = {"floors", "ramps and stairs", "walls"
 struct Choice {
     std::array<bool, kKinds> kinds{true, true, true, true};
     cg::Options options;
-    std::vector<me::Vec3> floors_off;  // the middles of the pieces switched off one by one
-    std::vector<me::Vec3> walls_off;
+    // The middles of the pieces switched one by one against their kind's tick.
+    std::vector<me::Vec3> floors_off, floors_on;
+    std::vector<me::Vec3> walls_off, walls_on;
 };
 
 struct Shown {
@@ -62,6 +64,8 @@ struct Shown {
     bool on = false;
     std::vector<char> floor_on, wall_on;
     int hover_floor = -1, hover_wall = -1;  // the row under the pointer, lit in the picture
+    int pick_floor = -1, pick_wall = -1;    // the piece under the pointer in the picture, lit in both
+    int paint = -1;                         // while the button is held: the state the pieces swept over take
 };
 cg::Options s_options;
 std::array<bool, kKinds> s_kinds{true, true, true, true};
@@ -188,24 +192,29 @@ Choice choice_of(const Shown& shown) {
     Choice c;
     c.kinds = s_kinds;
     c.options = s_options;
+    // Only the pieces that differ from their kind's tick.
     for (std::size_t i = 0; i < shown.made.floors.size(); ++i)
-        if (shown.floor_on[i] == 0 && s_kinds[kind_of(shown.made.floors[i])])
-            c.floors_off.push_back(middle(shown.made.floors[i]));
+        if ((shown.floor_on[i] != 0) != s_kinds[kind_of(shown.made.floors[i])])
+            (shown.floor_on[i] != 0 ? c.floors_on : c.floors_off).push_back(middle(shown.made.floors[i]));
     for (std::size_t i = 0; i < shown.made.walls.size(); ++i)
-        if (shown.wall_on[i] == 0 && s_kinds[kind_of(shown.made.walls[i])])
-            c.walls_off.push_back(middle(shown.made.walls[i]));
+        if ((shown.wall_on[i] != 0) != s_kinds[kind_of(shown.made.walls[i])])
+            (shown.wall_on[i] != 0 ? c.walls_on : c.walls_off).push_back(middle(shown.made.walls[i]));
     return c;
 }
 
 void tick_by(Shown& shown, const Choice& c) {
     shown.floor_on.assign(shown.made.floors.size(), 0);
     shown.wall_on.assign(shown.made.walls.size(), 0);
-    for (std::size_t i = 0; i < shown.made.floors.size(); ++i)
-        shown.floor_on[i] =
-            c.kinds[kind_of(shown.made.floors[i])] && !among(c.floors_off, middle(shown.made.floors[i])) ? 1 : 0;
-    for (std::size_t i = 0; i < shown.made.walls.size(); ++i)
-        shown.wall_on[i] =
-            c.kinds[kind_of(shown.made.walls[i])] && !among(c.walls_off, middle(shown.made.walls[i])) ? 1 : 0;
+    for (std::size_t i = 0; i < shown.made.floors.size(); ++i) {
+        const me::Vec3 m = middle(shown.made.floors[i]);
+        const bool kind = c.kinds[kind_of(shown.made.floors[i])];
+        shown.floor_on[i] = (kind ? !among(c.floors_off, m) : among(c.floors_on, m)) ? 1 : 0;
+    }
+    for (std::size_t i = 0; i < shown.made.walls.size(); ++i) {
+        const me::Vec3 m = middle(shown.made.walls[i]);
+        const bool kind = c.kinds[kind_of(shown.made.walls[i])];
+        shown.wall_on[i] = (kind ? !among(c.walls_off, m) : among(c.walls_on, m)) ? 1 : 0;
+    }
 }
 
 // The fullest 40 m cell with the document's own collision counted in: "" when everything fits.
@@ -473,51 +482,130 @@ Color color_of(PieceKind kind) {
     return colors[kind];
 }
 
-constexpr Color kOff{0.5f, 0.5f, 0.5f, 0.55f};
+constexpr Color kOff{0.62f, 0.62f, 0.62f, 0.85f};
 constexpr Color kDrop{1.0f, 0.55f, 0.1f, 1.0f};
 constexpr float kDot = 6.0f;
 
-// The pieces in colour by kind, the ones switched off grey; a dot in the middle of each switches it.
+// Where the pointer's ray meets a floor piece (metres along the ray), or nothing. A floor lies nearly level, so the
+// ray is cut by the plane of its corners and the place tested inside the outline in plan.
+std::optional<double> ray_floor(const me::Vec3& o, const me::Vec3& dir, const cg::Floor& f) {
+    me::Vec3 n{}, m = middle(f);
+    for (std::size_t i = 0; i < f.outline.size(); ++i) {
+        const me::Vec3 &a = f.outline[i], &b = f.outline[(i + 1) % f.outline.size()];
+        n[0] += (a[1] - b[1]) * (a[2] + b[2]);
+        n[1] += (a[2] - b[2]) * (a[0] + b[0]);
+        n[2] += (a[0] - b[0]) * (a[1] + b[1]);
+    }
+    const double facing = n[0] * dir[0] + n[1] * dir[1] + n[2] * dir[2];
+    if (std::abs(facing) < 1e-9) return std::nullopt;
+    const double t = (n[0] * (m[0] - o[0]) + n[1] * (m[1] - o[1]) + n[2] * (m[2] - o[2])) / facing;
+    if (t <= 0.0) return std::nullopt;
+    const double x = o[0] + dir[0] * t, z = o[2] + dir[2] * t;
+    bool in = false;
+    for (std::size_t i = 0, j = f.outline.size() - 1; i < f.outline.size(); j = i++) {
+        const me::Vec3 &a = f.outline[i], &b = f.outline[j];
+        if ((a[2] > z) != (b[2] > z) && x < (b[0] - a[0]) * (z - a[2]) / (b[2] - a[2]) + a[0]) in = !in;
+    }
+    return in ? std::optional<double>(t) : std::nullopt;
+}
+
+constexpr double kWallShown = 0.5;  // metres of a wall drawn (and clicked) under its top line
+
+// The same for a wall: the upright strip under each piece of its line, or the line itself near the pointer.
+std::optional<double> ray_wall(const me::Vec3& o, const me::Vec3& dir, const cg::Wall& w) {
+    std::optional<double> best;
+    for (std::size_t i = 0; i + 1 < w.line.size(); ++i) {
+        const me::Vec3 a{w.line[i][0], w.top, w.line[i][1]}, b{w.line[i + 1][0], w.top, w.line[i + 1][1]};
+        const double ex = b[0] - a[0], ez = b[2] - a[2];
+        // The strip's plane is upright: its normal lies in plan.
+        const double facing = -ez * dir[0] + ex * dir[2];
+        std::optional<double> t;
+        if (std::abs(facing) > 1e-9) {
+            const double at = (-ez * (a[0] - o[0]) + ex * (a[2] - o[2])) / facing;
+            const double x = o[0] + dir[0] * at, y = o[1] + dir[1] * at, z = o[2] + dir[2] * at;
+            const double s = ((x - a[0]) * ex + (z - a[2]) * ez) / std::max(ex * ex + ez * ez, 1e-12);
+            if (at > 0.0 && s >= 0.0 && s <= 1.0 && y >= w.top - 0.03 && y <= w.top + kWallShown) t = at;
+        }
+        if (!t && near_pointer_line(v3(a), v3(b), 6.0f)) {
+            const me::Vec3 mid{(a[0] + b[0]) * 0.5, w.top, (a[2] + b[2]) * 0.5};
+            t = std::max(0.01, (mid[0] - o[0]) * dir[0] + (mid[1] - o[1]) * dir[1] + (mid[2] - o[2]) * dir[2]);
+        }
+        if (t && (!best || *t < *best)) best = t;
+    }
+    return best;
+}
+
+constexpr Color kLit{1.0f, 1.0f, 1.0f, 1.0f};
+
+// The pieces in colour by kind, the ones switched off grey. A click on a piece (its polygon, a wall's line or the
+// strip under it, the dot in its middle) switches it; held and swept, the button gives the pieces it passes the
+// state the first one took. True while the picture's clicks are the preview's.
 bool draw_shown(Draw3D& d, Shown& shown) {
     const ImGuiIO& io = ImGui::GetIO();
-    const bool click = ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !io.WantCaptureMouse && !io.KeyAlt;
-    bool taken = false;
-    const auto dot = [&](const me::Vec3& at, std::vector<char>& on, std::size_t i, const Color& color, bool lit) {
-        d.knob(v3(at), lit ? kDot + 3.0f : kDot, on[i] != 0 ? color : kOff);
-        if (click && !taken && near_pointer(v3(at), kDot + 4.0f)) {
-            on[i] = on[i] != 0 ? 0 : 1;
-            taken = true;
+    const bool free = !io.WantCaptureMouse && !io.KeyAlt;
+    shown.pick_floor = shown.pick_wall = -1;
+    Vec3 origin, way;
+    if (free && pointer_ray(&origin, &way)) {
+        const me::Vec3 o{origin.x, origin.y, origin.z}, dir{way.x, way.y, way.z};
+        double nearest = 1e30;
+        // The nearest to the camera of what lies under the pointer; a dot wins over what it lies on.
+        for (std::size_t n = 0; n < shown.made.floors.size(); ++n) {
+            me::Vec3 m = middle(shown.made.floors[n]);
+            m[1] -= 0.02;
+            std::optional<double> t = ray_floor(o, dir, shown.made.floors[n]);
+            if (near_pointer(v3(m), kDot + 3.0f)) t = 0.0;
+            if (t && *t < nearest) nearest = *t, shown.pick_floor = static_cast<int>(n), shown.pick_wall = -1;
         }
-    };
+        for (std::size_t n = 0; n < shown.made.walls.size(); ++n) {
+            std::optional<double> t = ray_wall(o, dir, shown.made.walls[n]);
+            if (near_pointer(v3(middle(shown.made.walls[n])), kDot + 3.0f)) t = 0.0;
+            if (t && *t < nearest) nearest = *t, shown.pick_wall = static_cast<int>(n), shown.pick_floor = -1;
+        }
+    }
+    if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) shown.paint = -1;
+    char* under = shown.pick_floor >= 0  ? &shown.floor_on[static_cast<std::size_t>(shown.pick_floor)]
+                  : shown.pick_wall >= 0 ? &shown.wall_on[static_cast<std::size_t>(shown.pick_wall)]
+                                         : nullptr;
+    if (free && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+        shown.paint = under != nullptr ? (*under != 0 ? 0 : 1) : -2;
+    }
+    if (under != nullptr && shown.paint >= 0) *under = static_cast<char>(shown.paint);
+
     for (std::size_t n = 0; n < shown.made.floors.size(); ++n) {
         const cg::Floor& f = shown.made.floors[n];
-        const bool on = shown.floor_on[n] != 0, lit = shown.hover_floor == static_cast<int>(n);
+        const int index = static_cast<int>(n);
+        const bool on = shown.floor_on[n] != 0, lit = shown.hover_floor == index || shown.pick_floor == index;
         const Color color = color_of(kind_of(f));
+        me::Vec3 m = middle(f);
+        m[1] -= 0.02;
         for (std::size_t i = 0; i < f.outline.size(); ++i) {
             me::Vec3 a = f.outline[i], b = f.outline[(i + 1) % f.outline.size()];
             // A little over the faces it lies on.
             a[1] -= 0.02, b[1] -= 0.02;
-            d.line(v3(a), v3(b), !on ? kOff : f.edges[i] == 1 ? kDrop : color, lit ? 5.0f : on ? 2.5f : 1.0f);
+            d.line(v3(a), v3(b), !on ? kOff : f.edges[i] == 1 ? kDrop : color, lit ? 5.0f : on ? 2.5f : 1.5f);
+            // The piece under the pointer shows as a whole: spokes from its middle.
+            if (lit) d.line(v3(m), v3(a), kLit, 1.0f);
         }
-        me::Vec3 m = middle(f);
-        m[1] -= 0.02;
         if (f.kind == cg::FloorKind::Stairs && on)
             d.label(v3(m), "stairs: " + std::to_string(f.steps) + " steps", color);
-        dot(m, shown.floor_on, n, color, lit);
+        d.knob(v3(m), lit ? kDot + 3.0f : kDot, lit ? kLit : on ? color : kOff);
     }
     for (std::size_t n = 0; n < shown.made.walls.size(); ++n) {
         const cg::Wall& w = shown.made.walls[n];
-        const bool on = shown.wall_on[n] != 0, lit = shown.hover_wall == static_cast<int>(n);
+        const int index = static_cast<int>(n);
+        const bool on = shown.wall_on[n] != 0, lit = shown.hover_wall == index || shown.pick_wall == index;
         const Color color = on ? color_of(kind_of(w)) : kOff;
         for (std::size_t i = 0; i < w.line.size(); ++i) {
             const me::Vec3 a{w.line[i][0], w.top, w.line[i][1]};
-            d.line(v3(a), {a[0], a[1] + 0.5, a[2]}, color, 1.0f);
+            d.line(v3(a), {a[0], a[1] + kWallShown, a[2]}, lit ? kLit : color, 1.0f);
             if (i + 1 < w.line.size())
-                d.line(v3(a), {w.line[i + 1][0], w.top, w.line[i + 1][1]}, color, lit ? 5.0f : on ? 2.5f : 1.0f);
+                d.line(v3(a), {w.line[i + 1][0], w.top, w.line[i + 1][1]}, color, lit ? 5.0f : on ? 2.5f : 1.5f);
         }
-        dot(middle(w), shown.wall_on, n, color_of(kind_of(w)), lit);
+        d.knob(v3(middle(w)), lit ? kDot + 3.0f : kDot, lit ? kLit : color);
     }
-    return taken;
+    // While the preview is open the left button means its pieces only: nothing is selected, no handle or
+    // rectangle starts (Alt still turns the view, the right button still flies).
+    return free;
 }
 
 void set_kind(PieceKind kind, bool on) {
@@ -577,7 +665,14 @@ void piece_list() {
         const auto row = [](std::vector<char>& on, std::size_t i, const std::string& text, int* hover, char mark) {
             ImGui::PushID(static_cast<int>(i) * 2 + (mark == 'w' ? 1 : 0));
             bool ticked = on[i] != 0;
+            // The piece under the pointer in the picture: its row is lit and brought into view.
+            const bool picked = (mark == 'w' ? s_shown.pick_wall : s_shown.pick_floor) == static_cast<int>(i);
+            if (picked) ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 0.3f, 1.0f));
             if (ImGui::Checkbox(text.c_str(), &ticked)) on[i] = ticked ? 1 : 0;
+            if (picked) {
+                ImGui::PopStyleColor();
+                if (!ImGui::IsItemVisible()) ImGui::SetScrollHereY(0.5f);
+            }
             if (ImGui::IsItemHovered()) *hover = static_cast<int>(i);
             ImGui::PopID();
         };
@@ -717,15 +812,18 @@ void colgen_rows() {
         if (ImGui::Checkbox(kKindName[kind], &on)) set_kind(static_cast<PieceKind>(kind), on);
         if (kind == kFloors || kind == kWalls) ImGui::SameLine();
     }
+    const auto all = [](bool on) {
+        // Every piece, whatever its kind's tick says; the ticks of the kinds follow.
+        for (int kind = 0; kind < kKinds; ++kind) set_kind(static_cast<PieceKind>(kind), on);
+    };
+    if (ImGui::SmallButton("select all")) all(true);
+    ImGui::SameLine();
+    if (ImGui::SmallButton("deselect all")) all(false);
+    ImGui::SameLine();
     if (ImGui::SmallButton("floors only")) {
         for (int kind = 0; kind < kKinds; ++kind) set_kind(static_cast<PieceKind>(kind), kind == kFloors);
     }
-    ImGui::SameLine();
-    if (ImGui::SmallButton("everything")) {
-        for (int kind = 0; kind < kKinds; ++kind) set_kind(static_cast<PieceKind>(kind), true);
-    }
-    ImGui::SameLine();
-    ImGui::TextDisabled("a dot in the picture or a row switches one piece");
+    ImGui::TextDisabled("click a piece in the picture to switch it (hold and sweep: several); grey is off");
     piece_list();
     const cg::Generated chosen = ticked(s_shown);
     ImGui::TextWrapped("will be made: %s", words(chosen).c_str());

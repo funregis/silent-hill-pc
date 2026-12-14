@@ -37,7 +37,7 @@ struct Floor {
     std::vector<Vec3> outline;  // at most 32 corners
     std::vector<int> edges;     // per corner, the edge to the next: 0 a step, 1 a drop
     FloorKind kind = FloorKind::Level;
-    int steps = 0;  // Stairs: the treads it stands for
+    int steps = 0;  // Stairs: the risers it climbs, from the floor at its foot to the floor at its head
 };
 
 struct Wall {

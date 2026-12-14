@@ -74,7 +74,7 @@ SH_TEST(collision_from_mesh_reads_a_yard_with_stairs) {
         SH_CHECK(f.outline.size() == 4 && f.edges.size() == 4);
         if (f.kind == cg::FloorKind::Stairs) {
             ++stairs;
-            SH_CHECK(f.steps == 5);
+            SH_CHECK(f.steps == 6);  // five treads between the yard and the landing: six risers
             double lo = 1e9, hi = -1e9, x0 = 1e9, x1 = -1e9;
             int drops = 0;
             for (std::size_t i = 0; i < 4; ++i) {
@@ -88,8 +88,8 @@ SH_TEST(collision_from_mesh_reads_a_yard_with_stairs) {
                 }
             }
             SH_CHECK(drops == 2);
-            // Level with the yard at its foot, one rise under the landing at its head.
-            SH_CHECK(near(hi, 0.0) && near(lo, -1.0) && near(x0, 2.0) && near(x1, 3.5));
+            // Level with the yard at its foot and with the landing at its head, on the landing's edge.
+            SH_CHECK(near(hi, 0.0, 1e-6) && near(lo, -1.2, 1e-6) && near(x0, 2.0, 1e-6) && near(x1, 3.5, 1e-6));
         } else if (f.kind == cg::FloorKind::Level) {
             ++level;
             if (near(f.outline[0][1], -1.2)) {
@@ -190,4 +190,51 @@ SH_TEST(collision_from_mesh_takes_uneven_ground_as_one_floor) {
     for (const int e : one.floors[0].edges) SH_CHECK(e == 0);
     o.tolerance = 0.003;
     SH_CHECK(cg::collision_from_triangles(s.points, s.triangles, o).floors.size() == 2);
+}
+
+SH_TEST(collision_from_mesh_ends_a_flight_on_its_top_tread) {
+    // Four steps that stand alone (the ground is another model's, nothing is higher behind the last one): the top
+    // tread is the floor the ramp comes up to, and the first riser is taken to be like the others.
+    Scene s;
+    for (int i = 1; i <= 4; ++i) {
+        const double x = (i - 1) * 0.3;
+        s.level(x, 0, x + 0.3, 1, -0.2 * i);
+        s.upright(x, 0, x, 1, -0.2 * (i - 1), -0.2 * i);
+    }
+    const cg::Generated g = cg::collision_from_triangles(s.points, s.triangles, cg::Options{});
+    SH_CHECK(g.floors.size() == 2);
+    for (const cg::Floor& f : g.floors) {
+        double lo = 1e9, hi = -1e9, x0 = 1e9, x1 = -1e9;
+        for (const cg::Vec3& p : f.outline) {
+            lo = std::min(lo, p[1]), hi = std::max(hi, p[1]);
+            x0 = std::min(x0, p[0]), x1 = std::max(x1, p[0]);
+        }
+        if (f.kind == cg::FloorKind::Stairs) {
+            SH_CHECK(f.steps == 4);
+            SH_CHECK(near(hi, 0.0, 1e-6) && near(lo, -0.8, 1e-6) && near(x0, 0.0, 1e-6) && near(x1, 0.9, 1e-6));
+        } else {
+            SH_CHECK(f.kind == cg::FloorKind::Level);
+            SH_CHECK(near(lo, -0.8, 1e-6) && near(hi, -0.8, 1e-6) && near(x0, 0.9, 1e-6) && near(x1, 1.2, 1e-6));
+        }
+    }
+}
+
+SH_TEST(collision_from_mesh_joins_a_sloped_ramp_to_its_floors) {
+    Scene s;
+    s.level(0, 0, 4, 2, 0.0);
+    s.quad({4, 0.0, 0}, {6, -1.0, 0}, {6, -1.0, 2}, {4, 0.0, 2});
+    s.level(6, 0, 10, 2, -1.0);
+    const cg::Generated g = cg::collision_from_triangles(s.points, s.triangles, cg::Options{});
+    SH_CHECK(g.floors.size() == 3);
+    int ramps = 0;
+    for (const cg::Floor& f : g.floors) {
+        if (f.kind != cg::FloorKind::Ramp) continue;
+        ++ramps;
+        SH_CHECK(f.outline.size() == 4);
+        // Its ends are the edges of the two floors, at their heights.
+        for (const cg::Vec3& p : f.outline)
+            SH_CHECK((near(p[0], 4.0, 1e-6) && near(p[1], 0.0, 1e-6)) ||
+                     (near(p[0], 6.0, 1e-6) && near(p[1], -1.0, 1e-6)));
+    }
+    SH_CHECK(ramps == 1);
 }
