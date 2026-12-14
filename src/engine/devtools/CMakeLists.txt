@@ -15,10 +15,17 @@ add_library(sh_devtools STATIC
     lua_assist.cpp
     lua_ide.cpp
     mod_authoring.cpp
-    placement_edit.cpp)
+    placement_edit.cpp
+    map_edit_doc.cpp
+    mesh_edit.cpp
+    area_instances.cpp
+    mcp_server.cpp)
 
 target_compile_features(sh_devtools PRIVATE cxx_std_20)
 target_include_directories(sh_devtools PUBLIC ${PROJECT_SOURCE_DIR}/src)
 target_link_libraries(sh_devtools PRIVATE sh_world sh_camera sh_loop sh_common)
+if(WIN32)
+    target_link_libraries(sh_devtools PRIVATE ws2_32)
+endif()
 target_compile_options(sh_devtools PRIVATE
     $<$<OR:$<CXX_COMPILER_ID:GNU>,$<CXX_COMPILER_ID:Clang>,$<CXX_COMPILER_ID:AppleClang>>:-Wall -Wextra -Wpedantic>)
