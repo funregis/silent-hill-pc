@@ -30,6 +30,7 @@
 #include "engine/log/sh_log.h"
 #include "engine/menu/menu_model.h"
 #include "engine/player/player.h"
+#include "engine/scripting/saved_map_vars.h"
 #include "engine/text/game_text.h"
 #include "engine/update/update_check.h"
 #include "engine/version/engine_version.h"
@@ -131,6 +132,8 @@ StoryBoot g_story_boot;
 // the first map load. `story`: the story the game belongs to (a mod's), empty for the game's own.
 void new_game_boot(int map_id, std::int32_t base_difficulty, bool warp = false, const std::string& story = {}) {
     link::boot_savegame_initialize(map_id, base_difficulty);
+    // The saved map variables start from their defaults with the wiped save, before the run hooks read them.
+    sh::scripting::reset_saved_map_vars();
     // Before the run hooks: the scripts ask sh.story.active() in game.new_game.
     sh::game::session().game.save.story = story;
     if (g_newGameDifficulty != kNoDifficultyOverride) {

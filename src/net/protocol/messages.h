@@ -21,7 +21,7 @@
 namespace sh::net {
 
 // Raised on any change of the wire format; peers with another number refuse each other.
-inline constexpr std::uint16_t kProtocolVersion = 18;
+inline constexpr std::uint16_t kProtocolVersion = 19;
 inline constexpr std::array<std::uint8_t, 4> kMagic = {'S', 'H', 'M', 'P'};
 
 // Hard limits of the format. The game's own limit of players (gamedata/config/coop.json max_players) is below
@@ -306,6 +306,12 @@ struct FlagChange {
     bool own = false;  // a flag each player keeps for himself (the pickup of a weapon or tool): no value is taken
     bool operator==(const FlagChange&) const = default;
 };
+struct MapVarChange {
+    std::uint16_t var = 0;
+    std::uint16_t element = 0;
+    std::int32_t value = 0;
+    bool operator==(const MapVarChange&) const = default;
+};
 struct Flags {
     std::vector<FlagChange> changes;
     bool full = false;
@@ -315,6 +321,9 @@ struct Flags {
     // The monsters killed for good, a word per map number (a bit per spawn row, set: dead), as the sender's save has
     // them; empty: no news. A monster dead in any game is dead in every game.
     std::vector<std::uint32_t> enemies_dead;
+    // The saved map variables' elements (by their place in the sorted list both games have: the handshake compares
+    // the data and the mods), as for the flags: changes, or with `full` every element.
+    std::vector<MapVarChange> map_vars;
     bool operator==(const Flags&) const = default;
 };
 

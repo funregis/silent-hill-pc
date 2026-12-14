@@ -283,6 +283,19 @@ SH_TEST(net_every_message_reads_back) {
     pages.changes = {{40, true, false}};
     pages.enemies_dead = {0xFFFFFFFFu, 0xFFDFFFFFu};
     SH_CHECK(std::get<net::Flags>(round_trip(pages).body) == pages);
+    // The saved map variables (since protocol 19): changes, or every element with a repair; an element past any
+    // variable's count is refused.
+    pages.map_vars = {{0, 0, 3}, {2, 4095, -5}, {65535, 1, 0x7fffffff}};
+    SH_CHECK(std::get<net::Flags>(round_trip(pages).body) == pages);
+    net::Flags full_vars;
+    full_vars.full = true;
+    full_vars.words = {1u, 0u};
+    full_vars.map_vars = {{0, 0, 5}, {0, 1, 0}};
+    SH_CHECK(std::get<net::Flags>(round_trip(full_vars).body) == full_vars);
+    net::Message far_element;
+    full_vars.map_vars = {{0, 4096, 1}};
+    far_element.body = full_vars;
+    SH_CHECK(!net::decode(net::encode(far_element)));
     // What a fallen player left: a joiner's request carries no flags, the host's answer one per item.
     net::Drops ask{true, "map2_s00", -409600, 0, 1103872, {{"silenthill:HealthDrink", 3, 0}}};
     SH_CHECK(std::get<net::Drops>(round_trip(ask).body) == ask);

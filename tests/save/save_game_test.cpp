@@ -193,6 +193,25 @@ SH_TEST(save_game_partners_round_trip) {
     SH_CHECK(back && back.value().partners == game.partners && to_json(back.value()) == text);
 }
 
+// The saved map variables by their storage keys (since the save format 2 itself: an optional key, absent when none).
+SH_TEST(save_game_map_vars_round_trip) {
+    SaveGame game;
+    SH_CHECK(to_json(game).find("\"map_vars\"") == std::string::npos);
+    game.map_vars = {{"map2_s00/test", {-7}}, {"mymod:zone_state", {0, 3, 1, 2}}};
+    const std::string text = to_json(game);
+    SH_CHECK(text.find("\"mymod:zone_state\": [0, 3, 1, 2]") != std::string::npos);
+    auto back = from_json(text);
+    SH_CHECK(back && back.value().map_vars.size() == 2 && to_json(back.value()) == text);
+    for (const auto& [name, values] : game.map_vars) {
+        bool found = false;
+        for (const auto& [n, v] : back.value().map_vars) found = found || (n == name && v == values);
+        SH_CHECK(found);
+    }
+    std::string bad = text;
+    bad.replace(bad.find("[0, 3, 1, 2]"), 12, "[0, \"x\"]");
+    SH_CHECK(!from_json(bad));
+}
+
 // The names really are names: a named item, flag, map and paper map appear in the text, their numbers do not
 // decide anything when another build numbers them differently.
 SH_TEST(save_game_names_survive_renumbering) {

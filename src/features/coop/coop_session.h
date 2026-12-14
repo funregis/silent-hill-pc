@@ -30,6 +30,7 @@
 #include "engine/game_state/progress_record.h"
 #include "engine/hooks/hook_bus.h"
 #include "engine/mods/session_mods.h"
+#include "features/coop/coop_map_vars.h"
 #include "features/coop/coop_reconnect.h"
 #include "net/discovery/lan_discovery.h"
 #include "net/discovery/stun_ping.h"
@@ -713,6 +714,10 @@ private:
     std::vector<std::uint32_t> enemies_dead_known_;
     bool note_enemies_dead();
     bool take_enemies_dead(int peer, const std::vector<std::uint32_t>& dead);
+    // The saved map variables as the partners last heard of them (Flags::map_vars); a joiner tells his changes only
+    // once he took the host's values.
+    MapVarSync map_vars_;
+    void take_map_vars(int peer, const std::vector<sh::net::MapVarChange>& vars);
     // This player's pickup whose question is open (the others see a ghost of the item), and the items others take
     // now: by flag bit, who and since when.
     struct OwnPickup {

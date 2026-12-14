@@ -735,6 +735,15 @@ std::string to_json(const SaveGame& g) {
         }
         w.end_array();
     }
+    if (!g.map_vars.empty()) {
+        w.key("map_vars").begin_object();
+        for (const auto& [name, values] : g.map_vars) {
+            w.key(name).inline_next().begin_array();
+            for (const std::int64_t v : values) w.value(v);
+            w.end_array();
+        }
+        w.end_object();
+    }
     if (!g.drops.empty()) {
         w.key("coop_drops").begin_array();
         for (const coop::SavedDrop& d : g.drops) {
@@ -938,6 +947,25 @@ Result<SaveGame> from_json(std::string_view text) {
         }
     }
 
+    if (const json::Value* vars = r.member(v, "map_vars", false)) {
+        if (!vars->is_object()) {
+            r.fail("\"map_vars\" is not an object");
+        } else {
+            for (const auto& [name, values] : vars->members()) {
+                std::vector<std::int64_t> list;
+                bool ok = values.is_array();
+                for (std::size_t i = 0; ok && i < values.array().size(); ++i) {
+                    ok = values.array()[i].is_integer();
+                    if (ok) list.push_back(values.array()[i].integer());
+                }
+                if (!ok) {
+                    r.fail("map variable \"" + name + "\" is not a list of whole numbers");
+                    break;
+                }
+                g.map_vars.emplace_back(name, std::move(list));
+            }
+        }
+    }
     if (const json::Value* drops = r.member(v, "coop_drops", false)) {
         if (!drops->is_array()) {
             r.fail("\"coop_drops\" is not a list");

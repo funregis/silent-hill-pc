@@ -794,6 +794,7 @@ void Session::clear_game() {
     effects_out_.clear();
     paper_maps_sent_ = 0;
     enemies_dead_known_.clear();
+    map_vars_.clear();
     drops_.clear();
     own_pickup_ = {};
     ghosts_.clear();

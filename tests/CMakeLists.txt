@@ -49,6 +49,11 @@ set(SH_TEST_MAP_EVENT_API "${CMAKE_CURRENT_SOURCE_DIR}/script/map_event_api_test
 if(SH_TEST_MAP_EVENT_API IN_LIST SH_TEST_SOURCES)
     target_sources(sh_tests PRIVATE "${PROJECT_SOURCE_DIR}/src/engine/scripting/map_event_api.cpp")
 endif()
+# The saved map variables and their share in a multiplayer game are compiled into the game; the save (sh_save_c)
+# calls them.
+target_sources(sh_tests PRIVATE "${PROJECT_SOURCE_DIR}/src/engine/scripting/saved_map_vars.cpp"
+                                "${PROJECT_SOURCE_DIR}/src/engine/app/game_data_dir.cpp"
+                                "${PROJECT_SOURCE_DIR}/src/features/coop/coop_map_vars.cpp")
 
 # The attack table is compiled into the game (src/engine/inventory/game); its test builds the file itself.
 set(SH_TEST_ATTACK_TABLE "${CMAKE_CURRENT_SOURCE_DIR}/inventory/attack_table_test.cpp")

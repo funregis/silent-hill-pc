@@ -251,6 +251,8 @@ constexpr std::uint32_t kMaxFlag = 1u << 20;
 constexpr std::size_t kMaxFlagWords = kMaxFlag / 32;
 constexpr std::size_t kMaxOwnFlags = 4096;
 constexpr std::size_t kMaxEnemyMaps = 256;  // Flags::enemies_dead
+constexpr std::size_t kMaxMapVarValues = 1u << 16;  // Flags::map_vars
+constexpr std::uint64_t kMaxMapVarElement = 4096;
 constexpr std::size_t kItemSlotsMax = 64;    // Drops::items
 
 void put(Writer& w, const Start& m) {
@@ -364,6 +366,12 @@ void put(Writer& w, const Flags& m) {
         w.varint(c.flag);
         w.u8((c.value ? 1 : 0) | (c.own ? 2 : 0));
     }
+    w.varint(m.map_vars.size());
+    for (const MapVarChange& v : m.map_vars) {
+        w.varint(v.var);
+        w.varint(v.element);
+        w.i32(v.value);
+    }
 }
 Flags get_flags(Reader& r) {
     Flags m;
@@ -386,6 +394,17 @@ Flags get_flags(Reader& r) {
         c.value = (bits & 1) != 0;
         c.own = (bits & 2) != 0;
         m.changes.push_back(c);
+    }
+    const std::size_t vars = r.count(kMaxMapVarValues, 6);
+    for (std::size_t i = 0; i < vars && !r.failed(); ++i) {
+        MapVarChange v;
+        const std::uint64_t var = r.varint();
+        const std::uint64_t element = r.varint();
+        v.value = r.i32();
+        if (var > 0xffff || element >= kMaxMapVarElement) r.fail();
+        v.var = static_cast<std::uint16_t>(var);
+        v.element = static_cast<std::uint16_t>(element);
+        m.map_vars.push_back(v);
     }
     return m;
 }

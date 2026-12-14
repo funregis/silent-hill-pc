@@ -50,8 +50,10 @@
 #include "engine/world/held_item.h"
 #include "engine/world/runtime_pickups.h"
 #include "engine/screens/paper_map_view.h"
+#include "engine/scripting/saved_map_vars.h"
 #include "features/coop/coop_comms.h"
 #include "features/coop/coop_data.h"
+#include "features/coop/coop_map_vars.h"
 #include "features/coop/coop_marks.h"
 #include "features/coop/coop_session.h"
 #include "features/hud/overlay_text.h"
@@ -438,7 +440,10 @@ void Session::world_frame(std::uint64_t now) {
     // good (each game decides that for its own kills, and one that was not there would bring the monster back).
     const std::uint32_t pages = sh::game::save_record().paper_maps;
     const bool new_dead = kit_given_ && note_enemies_dead();
-    if (!flag_out_.empty() || (kit_given_ && (pages & ~paper_maps_sent_) != 0) || new_dead) {
+    // So do the saved map variables (sh.map.set): a joiner's change goes to the host, whose value is the truth.
+    std::vector<net::MapVarChange> vars;
+    if (kit_given_ && (hosting_ || !start_sync_)) vars = map_vars_.news();
+    if (!flag_out_.empty() || (kit_given_ && (pages & ~paper_maps_sent_) != 0) || new_dead || !vars.empty()) {
         last_flag_sent_ms_ = now;
         net::Flags f;
         f.changes = std::move(flag_out_);
@@ -446,6 +451,7 @@ void Session::world_frame(std::uint64_t now) {
         f.paper_maps = pages;
         paper_maps_sent_ |= pages;
         if (new_dead) f.enemies_dead = enemies_dead_known_;
+        f.map_vars = std::move(vars);
         if (hosting_) {
             net_->broadcast(f, t);
         } else {
@@ -1407,6 +1413,26 @@ bool Session::take_enemies_dead(int peer, const std::vector<std::uint32_t>& dead
     return news;
 }
 
+// A partner's saved map variables: the host takes a joiner's change and sends it to everyone, the joiner too, so the
+// games end on the host's value when two players set one at once.
+void Session::take_map_vars(int peer, const std::vector<net::MapVarChange>& vars) {
+    if (vars.empty()) return;
+    std::vector<net::MapVarChange> taken = map_vars_.take(vars);
+    if (taken.size() != vars.size()) {
+        SH_LOG_WARN(GAME, "[COOP] %zu map variable value(s) from player %d name no variable here",
+                    vars.size() - taken.size(), peer);
+    }
+    if (taken.empty()) return;
+    SH_LOG_INFO(GAME, "[COOP] %zu map variable value(s) from player %d (%s[%u] = %d%s)", taken.size(), peer,
+                sh::scripting::saved_map_vars()[taken.front().var].name.c_str(), taken.front().element,
+                taken.front().value, taken.size() > 1 ? ", ..." : "");
+    if (!hosting_) return;
+    net::Flags out;
+    out.paper_maps = sh::game::save_record().paper_maps;
+    out.map_vars = std::move(taken);
+    net_->broadcast(out, tick());
+}
+
 void Session::take_flags(int peer, const net::Flags& f) {
     if (!hosting_ && peer != 0) return;
     // A scene every player watches runs on this game's own flags until it ends here. Each game runs its script and
@@ -1512,6 +1538,8 @@ void Session::take_flags(int peer, const net::Flags& f) {
         forward.push_back(c);
     }
     applying_remote_ = false;
+    take_map_vars(peer, f.map_vars);
+    if (f.full) map_vars_.news();  // the host's whole set: what this game holds now is what the host has
     if (hosting_ && (!forward.empty() || new_pages != 0 || new_dead)) {
         net::Flags out;
         out.changes = std::move(forward);
@@ -1532,6 +1560,11 @@ std::uint32_t Session::flags_crc() const {
     }
     // A game that once set a flag past the original's words keeps that word when the flag is cleared again.
     while (!words.empty() && words.back() == 0) words.pop_back();
+    // The saved map variables count too (none in the base game: its sums stay as they were).
+    for (std::size_t i = 0; i < sh::scripting::saved_map_vars().size(); ++i) {
+        for (const std::int64_t v : sh::scripting::saved_map_var_values(i))
+            words.push_back(static_cast<std::uint32_t>(v));
+    }
     return crc32(words);
 }
 
@@ -1562,7 +1595,9 @@ void Session::take_checksum(int peer, const net::Checksum& c) {
     // flag this game sent may still be on its way to the host when the host's sum left it: a round trip and a half
     // second after it, a difference is not yet one.
     // Nothing is compared before this game has started and taken the host's flags (a joiner still loading).
-    if (!kit_given_ || !flag_out_.empty() || start_sync_ || !held_flags_.empty() || scene_runs_here()) return;
+    if (!kit_given_ || !flag_out_.empty() || map_vars_.pending() || start_sync_ || !held_flags_.empty() ||
+        scene_runs_here())
+        return;
     int ping = 0;
     for (const net::PeerInfo& info : net_->peers()) {
         if (info.index == 0) ping = info.ping_ms;
@@ -1598,6 +1633,7 @@ void Session::send_full_flags(int peer) {
             f.words[static_cast<std::size_t>(bit / 32)] &= ~(1u << (bit % 32));
         f.changes.push_back({static_cast<std::uint32_t>(bit), true, true});
     }
+    f.map_vars = MapVarSync::all();
     net_->send(peer, f, tick());
 }
 

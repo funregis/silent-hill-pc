@@ -7,6 +7,7 @@
 #include "engine/save/save_game.h"
 #include "engine/save/save_service.h"
 #include "engine/save/save_store.h"
+#include "engine/scripting/saved_map_vars.h"
 #include "engine/version/engine_version.h"
 
 #include <algorithm>
@@ -112,6 +113,7 @@ bool record_of(const ShSaveSummary* summary, const sh::game::SaveRecord* state, 
     if (const auto drops = sh::coop::link().save_drops) {
         game.drops = drops();
     }
+    game.map_vars = sh::scripting::saved_map_vars_snapshot();
     record.summary = from_c(*summary);
     record.state = to_json(game);
     record.mods = outgoing_mods();
@@ -181,6 +183,12 @@ int deliver(const SlotRead& read, ShSaveSummary* summary, sh::game::SaveRecord* 
         }
         if (const auto drops = sh::coop::link().load_drops) {
             drops(game.value().drops);
+        }
+        std::vector<std::string> dropped;
+        sh::scripting::restore_saved_map_vars(game.value().map_vars, &dropped);
+        for (const std::string& name : dropped) {
+            SH_LOG_WARN(SAVE, "save %s: map variable %s is declared nowhere now; its value is dropped", what,
+                        name.c_str());
         }
     }
     if (summary != nullptr) {
