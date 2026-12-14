@@ -6,7 +6,9 @@
 
 #include "engine/devtools/mesh_edit.h"
 
+#include <algorithm>
 #include <cmath>
+#include <set>
 #include <span>
 
 #include "framework/sh_test.h"
@@ -112,6 +114,51 @@ SH_TEST(mesh_edit_knife_cuts_every_face_between_two_points) {
     (void)me::add_quad(two, {0, 0, 0}, 1, 1);
     (void)me::add_quad(two, {10, 0, 0}, 1, 1);
     SH_CHECK(me::knife(two, 0, 5, {5, -10, 0}) == 0 && two.faces.size() == 2);
+}
+
+SH_TEST(mesh_edit_welds_groups_of_close_points) {
+    // Two quads side by side share an edge in place but not in points; a third lies exactly on the first.
+    me::Mesh m;
+    me::add_quad(m, {0, 0, 0}, 2, 2);
+    me::add_quad(m, {2, 0, 0}, 2, 2);
+    m.points[4][0] += 0.0004;  // one of the second quad's points on the seam, a little off
+    const int first_copy = static_cast<int>(m.points.size());
+    me::add_quad(m, {0, 0, 0}, 2, 2);
+    const std::vector<me::Uv> uv_before = m.faces[1].uv;
+    SH_CHECK(m.points.size() == 12 && m.faces.size() == 3);
+    // Exactly coincident points only: the copy's four pairs, and the seam point that was not moved.
+    SH_CHECK(me::close_points(m, 0.0).size() == 4);
+    const auto groups = me::close_points(m, 0.001);
+    SH_CHECK(groups.size() == 4);
+    std::size_t in_groups = 0;
+    for (const auto& g : groups) in_groups += g.size();
+    SH_CHECK(in_groups == 10);  // two groups of three (seam and copy), two of two
+    // Only among chosen points: the copy's points alone have nothing near among themselves.
+    std::set<int> copy_only;
+    for (int p = first_copy; p < first_copy + 4; ++p) copy_only.insert(p);
+    SH_CHECK(me::close_points(m, 0.001, copy_only).empty());
+    // One group welded: two points fewer where three stood, no face lost yet.
+    me::Mesh one = m;
+    const auto three = std::find_if(groups.begin(), groups.end(), [](const auto& g) { return g.size() == 3; });
+    SH_CHECK(three != groups.end());
+    SH_CHECK(me::weld_groups(one, {*three}) == 2 && one.faces.size() == 3);
+    // All of them: 6 points stay, the copy of the first quad goes as a face drawn twice, the pictures stay.
+    SH_CHECK(me::weld_groups(m, groups, me::WeldAt::First) == 6);
+    SH_CHECK(m.points.size() == 6 && m.faces.size() == 2);
+    SH_CHECK(m.faces[1].uv == uv_before);
+    SH_CHECK(me::close_points(m, 0.001).empty());
+    // No edge is left with one face only along the seam: the two quads are linked.
+    SH_CHECK(me::linked_faces(m, {0}).size() == 2);
+    // The middle: two points 0.002 apart meet halfway.
+    me::Mesh mid;
+    me::add_quad(mid, {0, 0, 0}, 2, 2);
+    me::add_quad(mid, {2.002, 0, 0}, 2, 2);
+    const auto pairs = me::close_points(mid, 0.01);
+    SH_CHECK(pairs.size() == 2);
+    SH_CHECK(me::weld_groups(mid, pairs, me::WeldAt::Middle) == 2);
+    bool halfway = false;
+    for (const me::Vec3& p : mid.points) halfway = halfway || near(p[0], 1.001);
+    SH_CHECK(halfway);
 }
 
 SH_TEST(mesh_edit_weld_onto_sews_new_points_to_old_ones_only) {

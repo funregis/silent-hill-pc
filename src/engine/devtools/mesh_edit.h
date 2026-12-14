@@ -108,7 +108,17 @@ Result<int> split_face(Mesh& m, int face, int point_a, int point_b);
 int knife(Mesh& m, int from, int to, const Vec3& eye);
 // The points become one (at `at`, or their middle); faces left with fewer than three points go. The point kept.
 Result<int> merge_points(Mesh& m, const std::set<int>& points, std::optional<Vec3> at = std::nullopt);
-// Merges every group of points nearer than `distance`. How many points went.
+// The groups of two or more points that lie within `distance` of each other (a chain counts: a near b near c is one
+// group), each in rising order, the groups by their first point. `among`: only these points are looked at (empty:
+// all). Points no face uses are not counted.
+std::vector<std::vector<int>> close_points(const Mesh& m, double distance, const std::set<int>& among = {});
+// Where the one point of a welded group stands: the middle of the group, or where its first point stood.
+enum class WeldAt { Middle, First };
+// Makes each group of points one point. Faces left with fewer than three points go, and so does a face that became
+// a copy of an earlier one (the same points the same way round). The coordinates of the pictures stay with the
+// corners of the faces, so the picture does not change. Points are renumbered. How many points went.
+int weld_groups(Mesh& m, const std::vector<std::vector<int>>& groups, WeldAt at = WeldAt::Middle);
+// Merges every group of points nearer than `distance` (close_points, each onto its first). How many points went.
 int weld(Mesh& m, double distance);
 // Sews what was added to what was there: a point from `first_new` on that lies within `distance` of an older point
 // becomes that point (the nearest). The coordinates of the pictures stay with the faces. How many points went.

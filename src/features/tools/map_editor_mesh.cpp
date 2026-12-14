@@ -104,7 +104,8 @@ struct Numbers {
     int turn_axis = 1;
     double size[3] = {1.0, 1.0, 1.0};
     double extrude = 0.5;
-    double weld = 0.01;
+    double weld = 0.001;  // the weld distance, metres: the Weld tool's and the weld button's
+    int weld_at = 0;      // 0: the points meet in their middle, 1: where the first of them stood
     int cuts = 1;
     char name[40] = "mesh";
     char filter[64] = "";
@@ -502,6 +503,7 @@ SessionHit sessions_on_ray(const me::Vec3& origin, const me::Vec3& dir) {
     if (doc() == nullptr) return best;
     for (const me::Item& it : doc()->items()) {
         if (it.kind != me::Kind::Model || it.source.file.empty()) continue;
+        if (!layer_shows(it) && it.key != state().edit_key) continue;
         MeshSession* m = session_for_file(it.source.file);
         Space space;
         if (m == nullptr || !space_of(it.key, &space)) continue;
@@ -1858,6 +1860,68 @@ Result<std::string> make_editable(const std::string& key) {
     return made;
 }
 
+// Another kind of part is chosen: what was selected becomes the selection of that kind (faces give their points or
+// their edges; points and edges give the edges and the faces they hold whole), and the other kinds are left empty,
+// so nothing is selected that is not drawn as selected.
+void convert_selection(Element to) {
+    State& s = state();
+    const MeshSession* session = edit_session();
+    if (session == nullptr || s.element == Element::Object) {
+        clear_selection();
+        return;
+    }
+    const mesh::Mesh& m = session->history.mesh();
+    std::set<int> points = selected_points(m);
+    std::set<mesh::Edge> edges;
+    std::set<int> faces;
+    for (auto it = points.begin(); it != points.end();)
+        it = *it < 0 || *it >= static_cast<int>(m.points.size()) ? points.erase(it) : std::next(it);
+    const auto face_edges = [](const mesh::Face& f) {
+        std::vector<mesh::Edge> out;
+        for (std::size_t i = 0; i < f.v.size(); ++i) {
+            const int a = f.v[i], b = f.v[(i + 1) % f.v.size()];
+            out.emplace_back(std::min(a, b), std::max(a, b));
+        }
+        return out;
+    };
+    if (s.element == Element::Face) {
+        for (const int f : s.faces)
+            if (f >= 0 && f < static_cast<int>(m.faces.size()))
+                for (const mesh::Edge& e : face_edges(m.faces[static_cast<std::size_t>(f)])) edges.insert(e);
+    } else if (s.element == Element::Edge) {
+        for (const mesh::Edge& e : mesh::edges(m))
+            if (s.edges.count(e) != 0) edges.insert(e);
+        for (std::size_t f = 0; f < m.faces.size(); ++f) {
+            const std::vector<mesh::Edge> of = face_edges(m.faces[f]);
+            if (std::all_of(of.begin(), of.end(), [&](const mesh::Edge& e) { return edges.count(e) != 0; }))
+                faces.insert(static_cast<int>(f));
+        }
+    } else {
+        for (const mesh::Edge& e : mesh::edges(m))
+            if (points.count(e.first) != 0 && points.count(e.second) != 0) edges.insert(e);
+        for (std::size_t f = 0; f < m.faces.size(); ++f) {
+            const std::vector<int>& v = m.faces[f].v;
+            if (std::all_of(v.begin(), v.end(), [&](int p) { return points.count(p) != 0; }))
+                faces.insert(static_cast<int>(f));
+        }
+    }
+    const std::size_t before = s.element == Element::Face   ? s.faces.size()
+                               : s.element == Element::Edge ? s.edges.size()
+                                                            : s.points.size();
+    static constexpr const char* kNames[] = {"", "point", "edge", "face"};
+    const char* from = kNames[static_cast<int>(s.element)];
+    s.points.clear();
+    s.edges.clear();
+    s.faces.clear();
+    std::size_t now = 0;
+    if (to == Element::Vertex) now = (s.points = std::move(points)).size();
+    if (to == Element::Edge) now = (s.edges = std::move(edges)).size();
+    if (to == Element::Face) now = (s.faces = std::move(faces)).size();
+    if (before != 0)
+        s.status = std::to_string(before) + " selected " + from + (before == 1 ? "" : "s") + " -> " +
+                   std::to_string(now) + " " + kNames[static_cast<int>(to)] + (now == 1 ? "" : "s");
+}
+
 Result<void> edit_mesh(const std::string& wanted, Element element) {
     State& s = state();
     if (element == Element::Object) {
@@ -1878,6 +1942,7 @@ Result<void> edit_mesh(const std::string& wanted, Element element) {
         clear_selection();
         s_cut_last = -1;
     }
+    if (s.edit_key == key && s.element != element) convert_selection(element);
     s.edit_key = key;
     s.element = element;
     s.selection = {key};
@@ -2930,6 +2995,13 @@ std::set<std::string> draw_sessions() {
         MeshSession* m = session_for_file(it.source.file);
         Space space;
         if (m == nullptr || !space_of(it.key, &space)) continue;
+        // A hidden model that is read into memory is still this function's to draw or not: the game's copy is off.
+        const bool hidden = !s.layers.models && it.key != s.edit_key &&
+                            std::find(s.selection.begin(), s.selection.end(), it.key) == s.selection.end();
+        if (hidden) {
+            drawn.insert(it.key);
+            continue;
+        }
         refresh(*m);
         drawn.insert(it.key);
         if (!m->info.model) continue;
@@ -3039,10 +3111,133 @@ bool knife_end() {
     return true;
 }
 
+namespace {
+
+// The Weld tool: the groups of points of the open mesh that lie in each other, found again when the mesh, the
+// distance or the selection changes.
+struct WeldFound {
+    std::string key;
+    std::uint32_t revision = ~0u;
+    double distance = -1.0;
+    std::set<int> among;
+    std::vector<std::vector<int>> groups;
+    std::size_t points = 0;
+    Tool tool_before = Tool::Select;
+};
+WeldFound s_weld;
+
+const std::vector<std::vector<int>>& weld_found(const Open& open) {
+    const State& s = state();
+    const mesh::History& history = open.session->history;
+    // With points selected only the places that hold one of them are taken (a point laid on another is selected, the
+    // one under it is not).
+    const std::set<int> among = s.element == Element::Vertex && s.points.size() > 1 ? s.points : std::set<int>{};
+    if (s_weld.key != s.edit_key || s_weld.revision != history.revision() || s_weld.distance != s_num.weld ||
+        s_weld.among != among) {
+        s_weld.key = s.edit_key;
+        s_weld.revision = history.revision();
+        s_weld.distance = s_num.weld;
+        s_weld.among = among;
+        s_weld.groups = mesh::close_points(history.mesh(), std::max(s_num.weld, 0.0));
+        if (!among.empty())
+            std::erase_if(s_weld.groups, [&among](const std::vector<int>& g) {
+                return std::none_of(g.begin(), g.end(), [&among](int p) { return among.count(p) != 0; });
+            });
+        s_weld.points = 0;
+        for (const std::vector<int>& g : s_weld.groups) s_weld.points += g.size();
+    }
+    return s_weld.groups;
+}
+
+// One step of the undo list. The numbers of the points change, so the selection goes.
+void weld_these(const Open& open, const std::vector<std::vector<int>>& groups) {
+    State& s = state();
+    if (groups.empty()) {
+        s.status = "weld: no two points lie within " + std::to_string(s_num.weld).substr(0, 6) + " m of each other";
+        return;
+    }
+    mesh::History& history = open.session->history;
+    const std::size_t faces = history.mesh().faces.size();
+    const int gone = mesh::weld_groups(history.edit("weld"), groups,
+                                       s_num.weld_at == 1 ? mesh::WeldAt::First : mesh::WeldAt::Middle);
+    const std::size_t lost = faces - history.mesh().faces.size();
+    clear_selection();
+    s.status = "welded " + std::to_string(groups.size()) + " place" + (groups.size() == 1 ? "" : "s") + ": " +
+               std::to_string(gone) + " point" + (gone == 1 ? "" : "s") + " fewer" +
+               (lost != 0 ? ", " + std::to_string(lost) + " face" + (lost == 1 ? "" : "s") +
+                                " that became empty or a copy of another removed"
+                          : "") +
+               "; the pictures are untouched";
+}
+
+// The red marks of the Weld tool; true: a mark took the click.
+bool weld_overlay(Draw3D& d, const Open& open) {
+    State& s = state();
+    const ImGuiIO& io = ImGui::GetIO();
+    const mesh::Mesh& now = open.session->history.mesh();
+    const std::vector<std::vector<int>> groups = weld_found(open);
+    const Color red{1.0f, 0.15f, 0.1f, 1.0f};
+    const bool click = ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !io.WantCaptureMouse && !io.KeyAlt;
+    int clicked = -1;
+    for (std::size_t g = 0; g < groups.size(); ++g) {
+        me::Vec3 sum{};
+        for (const int p : groups[g]) sum = add(sum, now.points[static_cast<std::size_t>(p)]);
+        const Vec3 at = v3(to_world(open.space, mul(sum, 1.0 / static_cast<double>(groups[g].size()))));
+        d.knob(at, 9.0f, red);
+        if (groups.size() <= 400) d.label(at, std::to_string(groups[g].size()), red);
+        if (click && clicked < 0 && near_pointer(at, 11.0f)) clicked = static_cast<int>(g);
+    }
+    if (clicked >= 0) {
+        weld_these(open, {groups[static_cast<std::size_t>(clicked)]});
+        return true;
+    }
+    if (!io.WantTextInput && !list_holds_keys() &&
+        (ImGui::IsKeyPressed(ImGuiKey_Enter, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false))) {
+        weld_these(open, groups);
+    } else if (s.status.rfind("welded", 0) != 0) {
+        char text[200];
+        std::snprintf(text, sizeof(text),
+                      "weld: %zu place(s) with %zu points within %.4g m%s - click a red mark, or Enter welds all",
+                      groups.size(), s_weld.points, s_num.weld, s_weld.among.empty() ? "" : " at the selected points");
+        s.status = text;
+    }
+    return false;
+}
+
+// The Weld tool was just chosen: it works on the points of one open mesh.
+void weld_tool_chosen() {
+    State& s = state();
+    if (s.element != Element::Object && edit_session() != nullptr) {
+        if (s.element != Element::Vertex) (void)edit_mesh(s.edit_key, Element::Vertex);
+        return;
+    }
+    std::vector<std::string> models;
+    if (doc() != nullptr)
+        for (const std::string& key : s.selection)
+            if (const me::Item* it = doc()->find(key); it != nullptr && it->kind == me::Kind::Model)
+                models.push_back(key);
+    if (models.size() > 1) {
+        s.status =
+            "weld close points works inside one mesh: combine the selected models first (Ctrl+J, the window "
+            "that opened), then choose the tool again";
+        join_named(models);
+        set_tool(Tool::Move);
+    } else if (models.size() == 1) {
+        open_mesh_named(models.front(), Element::Vertex);
+    } else {
+        s.status = "weld close points: select a model first (several are combined into one with Ctrl+J)";
+        set_tool(Tool::Move);
+    }
+}
+
+}  // namespace
+
 bool mesh_overlay(Draw3D& d) {
     State& s = state();
     if (s.tool != Tool::Cut) s_cut_last = -1;
     if (!s.edit_key.empty() && edit_session() == nullptr) leave_mesh();  // its placed model is gone
+    if (s.tool == Tool::Weld && s_weld.tool_before != Tool::Weld) weld_tool_chosen();
+    s_weld.tool_before = s.tool;
     const ImGuiIO& io = ImGui::GetIO();
 
     // The points clicked so far by a tool of several clicks, and the line to the pointer.
@@ -3081,7 +3276,8 @@ bool mesh_overlay(Draw3D& d) {
     // such faces show their edges even while they are not being edited.
     if (s.layers.mesh_wire && doc() != nullptr) {
         for (const me::Item& it : doc()->items()) {
-            if (it.kind != me::Kind::Model || it.source.file.empty() || it.key == s.edit_key) continue;
+            if (it.kind != me::Kind::Model || it.source.file.empty() || it.key == s.edit_key || !model_drawn(it))
+                continue;
             const auto found = s.meshes.find(it.source.file);
             Space space;
             if (found == s.meshes.end() || !space_of(it.key, &space)) continue;
@@ -3171,6 +3367,7 @@ bool mesh_overlay(Draw3D& d) {
     }
     set_depth_mode(0);
     if (s.tool == Tool::Uv) return uv_tool(d, *open);
+    if (s.tool == Tool::Weld && s.element != Element::Object && weld_overlay(d, *open)) return true;
     // The click that names the target of a merge is the world's, not a handle's.
     return s.element != Element::Object && !s_merge_click && gizmo(d, *open);
 }
@@ -3185,7 +3382,7 @@ bool mesh_pick(const Pick& pick) {
         // The model under the pointer other than the open one, which the faces to move belong to.
         if (doc() != nullptr)
             for (const me::Item& it : doc()->items()) {
-                if (it.kind != me::Kind::Model || it.key == s.edit_key) continue;
+                if (it.kind != me::Kind::Model || it.key == s.edit_key || !layer_shows(it)) continue;
                 const std::shared_ptr<const WorldMesh> m = world_mesh(it.key);
                 if (m == nullptr) continue;
                 if (const auto t = ray_world_mesh(*m, o, dir, backs_shown(it.key)); t && *t < nearest) {
@@ -3563,9 +3760,7 @@ Result<void> mesh_action(const std::string& name) {
         return R::ok();
     }
     if (name == "weld") {
-        const int gone = mesh::weld(history.edit("weld"), s_num.weld);
-        clear_selection();
-        s.status = "weld: " + std::to_string(gone) + " point" + (gone == 1 ? "" : "s") + " merged";
+        weld_these(*open, weld_found(*open));
         return R::ok();
     }
     if (name == "subdivide") {
@@ -4060,6 +4255,11 @@ void draw_mesh_panel() {
         const auto made = [](const Result<std::string>& done) {
             if (!done) state().status = done.error();
         };
+        if (ImGui::Button("find floors and walls...")) defer([] { colgen_open(); });
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip(
+                "Reads the selected faces the way \"Collision from the model\" reads a whole model: floors,\n"
+                "stairs, walls and columns are shown and you tick what becomes collision (the Collision panel).");
         if (ImGui::Button("one ramp (stairs)")) made(ramp_from_faces());
         if (ImGui::IsItemHovered())
             ImGui::SetTooltip(
@@ -4125,7 +4325,25 @@ void draw_mesh_panel() {
         ImGui::SetNextItemWidth(wide);
         ImGui::InputDouble("##weld", &s_num.weld, 0, 0, "%.3f");
         ImGui::SameLine();
-        action_button("weld", "weld", "merges every group of points nearer than so many metres");
+        action_button("weld", "weld",
+                      "makes one point of every group of points nearer than so many metres (among the selected\n"
+                      "points when several are selected); the Weld tool of the toolbar marks them first");
+        if (state().tool == Tool::Weld) {
+            ImGui::SeparatorText("Weld close points");
+            ImGui::TextDisabled("distance:");
+            for (const double preset : {0.0, 0.001, 0.01, 0.05}) {
+                ImGui::SameLine();
+                char label[24];
+                std::snprintf(label, sizeof(label), preset == 0.0 ? "exact" : "%g m", preset);
+                if (ImGui::SmallButton(label)) s_num.weld = preset;
+            }
+            ImGui::RadioButton("meet in the middle", &s_num.weld_at, 0);
+            ImGui::SameLine();
+            ImGui::RadioButton("onto the first point", &s_num.weld_at, 1);
+            char found[96];
+            std::snprintf(found, sizeof(found), "weld all %zu place(s) (Enter)###weld_all", s_weld.groups.size());
+            action_button(found, "weld");
+        }
     }
     if (ImGui::CollapsingHeader("Snapping, seams, edge on edge")) {
         draw_snap_rows();

@@ -477,34 +477,118 @@ Result<int> merge_points(Mesh& m, const std::set<int>& points, std::optional<Vec
     return Result<int>::ok(keep);
 }
 
-int weld(Mesh& m, double distance) {
-    const std::size_t before = m.points.size();
-    compact(m);
-    std::vector<int> to(m.points.size());
+std::vector<std::vector<int>> close_points(const Mesh& m, double distance, const std::set<int>& among) {
+    std::vector<char> used(m.points.size(), 0);
+    for (const Face& f : m.faces)
+        for (const int p : f.v)
+            if (p >= 0 && p < static_cast<int>(m.points.size())) used[static_cast<std::size_t>(p)] = 1;
+    // A grid of cells as wide as the distance: a point's near ones are in its cell or one beside it.
+    const double cell = std::max(distance, 1e-7);
+    const auto cell_of = [cell](const Vec3& p) {
+        return std::array<long long, 3>{static_cast<long long>(std::floor(p[0] / cell)),
+                                        static_cast<long long>(std::floor(p[1] / cell)),
+                                        static_cast<long long>(std::floor(p[2] / cell))};
+    };
+    std::map<std::array<long long, 3>, std::vector<int>> grid;
+    std::vector<int> taken;
     for (std::size_t i = 0; i < m.points.size(); ++i) {
-        to[i] = static_cast<int>(i);
-        for (std::size_t j = 0; j < i; ++j)
-            if (to[j] == static_cast<int>(j) && length(sub(m.points[i], m.points[j])) <= distance) {
-                to[i] = static_cast<int>(j);
-                break;
-            }
+        if (used[i] == 0 || (!among.empty() && among.count(static_cast<int>(i)) == 0)) continue;
+        taken.push_back(static_cast<int>(i));
+        grid[cell_of(m.points[i])].push_back(static_cast<int>(i));
     }
+    std::vector<int> root(m.points.size());
+    for (std::size_t i = 0; i < root.size(); ++i) root[i] = static_cast<int>(i);
+    const auto find = [&root](int p) {
+        while (root[static_cast<std::size_t>(p)] != p) {
+            root[static_cast<std::size_t>(p)] = root[static_cast<std::size_t>(root[static_cast<std::size_t>(p)])];
+            p = root[static_cast<std::size_t>(p)];
+        }
+        return p;
+    };
+    for (const int i : taken) {
+        const std::array<long long, 3> at = cell_of(m.points[static_cast<std::size_t>(i)]);
+        for (long long dx = -1; dx <= 1; ++dx)
+            for (long long dy = -1; dy <= 1; ++dy)
+                for (long long dz = -1; dz <= 1; ++dz) {
+                    const auto near = grid.find({at[0] + dx, at[1] + dy, at[2] + dz});
+                    if (near == grid.end()) continue;
+                    for (const int j : near->second) {
+                        if (j >= i || length(sub(m.points[static_cast<std::size_t>(i)],
+                                                 m.points[static_cast<std::size_t>(j)])) > distance)
+                            continue;
+                        const int a = find(i), b = find(j);
+                        if (a != b) root[static_cast<std::size_t>(std::max(a, b))] = std::min(a, b);
+                    }
+                }
+    }
+    std::map<int, std::vector<int>> by_root;
+    for (const int i : taken) by_root[find(i)].push_back(i);
+    std::vector<std::vector<int>> out;
+    for (auto& [first, group] : by_root)
+        if (group.size() > 1) out.push_back(std::move(group));
+    return out;
+}
+
+int weld_groups(Mesh& m, const std::vector<std::vector<int>>& groups, WeldAt at) {
+    const std::size_t before = m.points.size();
+    std::vector<int> to(m.points.size());
+    for (std::size_t i = 0; i < to.size(); ++i) to[i] = static_cast<int>(i);
+    int merged = 0;
+    for (const std::vector<int>& group : groups) {
+        std::vector<int> valid;
+        for (const int p : group)
+            if (p >= 0 && p < static_cast<int>(m.points.size()) && to[static_cast<std::size_t>(p)] == p)
+                valid.push_back(p);
+        if (valid.size() < 2) continue;
+        const int kept = *std::min_element(valid.begin(), valid.end());
+        if (at == WeldAt::Middle) {
+            Vec3 sum{};
+            for (const int p : valid) sum = add(sum, m.points[static_cast<std::size_t>(p)]);
+            m.points[static_cast<std::size_t>(kept)] = mul(sum, 1.0 / static_cast<double>(valid.size()));
+        } else {
+            m.points[static_cast<std::size_t>(kept)] = m.points[static_cast<std::size_t>(valid.front())];
+        }
+        for (const int p : valid) to[static_cast<std::size_t>(p)] = kept;
+        merged += static_cast<int>(valid.size()) - 1;
+    }
+    if (merged == 0) return 0;
     std::vector<int> dead;
+    // A face by its points from the lowest on, the same way round: two equal ones are one face drawn twice.
+    std::set<std::vector<int>> seen;
     for (std::size_t fi = 0; fi < m.faces.size(); ++fi) {
         Face& f = m.faces[fi];
-        for (int& p : f.v) p = to[static_cast<std::size_t>(p)];
+        bool touched = false;
+        for (int& p : f.v) {
+            if (p < 0 || p >= static_cast<int>(to.size())) continue;
+            touched = touched || to[static_cast<std::size_t>(p)] != p;
+            p = to[static_cast<std::size_t>(p)];
+        }
         for (std::size_t i = 0; i < f.v.size() && f.v.size() > 1;) {
             if (f.v[i] == f.v[(i + 1) % f.v.size()]) {
                 f.v.erase(f.v.begin() + static_cast<std::ptrdiff_t>(i));
-                f.uv.erase(f.uv.begin() + static_cast<std::ptrdiff_t>(i));
+                if (i < f.uv.size()) f.uv.erase(f.uv.begin() + static_cast<std::ptrdiff_t>(i));
             } else {
                 ++i;
             }
         }
-        if (f.v.size() < 3) dead.push_back(static_cast<int>(fi));
+        if (f.v.size() < 3) {
+            dead.push_back(static_cast<int>(fi));
+            continue;
+        }
+        std::vector<int> ring = f.v;
+        std::rotate(ring.begin(), std::min_element(ring.begin(), ring.end()), ring.end());
+        // Only a face the weld changed can have become a copy; two the mesh already had alike are left alone.
+        if (!seen.insert(ring).second && touched) dead.push_back(static_cast<int>(fi));
     }
     remove_faces(m, dead);
     compact(m);
+    return static_cast<int>(before) - static_cast<int>(m.points.size());
+}
+
+int weld(Mesh& m, double distance) {
+    const std::size_t before = m.points.size();
+    compact(m);
+    (void)weld_groups(m, close_points(m, distance), WeldAt::First);
     return static_cast<int>(before) - static_cast<int>(m.points.size());
 }
 
