@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "engine/effects/effect_prims.h"
+#include "engine/world/weather_zones.h"
 #include "formats/common/status.h"
 
 namespace sh::effects {
@@ -198,6 +199,9 @@ public:
     explicit WeatherSystem(WeatherParams params);
 
     const WeatherParams& params() const { return params_; }
+    // The weather zones of the map (weather_zones.h), asked for every particle drawn; null or empty: the rooms of
+    // the map alone decide, as the game does.
+    void set_zones(const sh::world::WeatherZones* zones) { zones_ = zones; }
     // True when the overlay must skip this update altogether (the map event is running).
     bool suspended(WeatherHost& host) const;
     // arg 0 or -1: (re)initialise the weather; anything else: one update.
@@ -242,7 +246,11 @@ private:
     void rain_sound(Context& c);
     bool camera_moved(Context& c) const;
 
+    // What the zones say about a particle at `at` (relative to the origin, at height `y`).
+    sh::world::ZoneVerdict zone_says(bool snow, const Vec3& at, std::int32_t y) const;
+
     WeatherParams params_;
+    const sh::world::WeatherZones* zones_ = nullptr;
     std::vector<Particle> parts_;
     std::array<std::int32_t, 2> counts_{};
     std::array<Vec3, 8> corners_{};

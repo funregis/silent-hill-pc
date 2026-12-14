@@ -975,14 +975,20 @@ void WeatherSystem::apply_aperture(Context& c, const ApertureKind& kind, Vec3& p
     }
 }
 
+sh::world::ZoneVerdict WeatherSystem::zone_says(bool snow, const Vec3& at, std::int32_t y) const {
+    return sh::world::zone_verdict(zones_->zones(), snow, {origin_.x + at.x, y, origin_.z + at.z},
+                                   {view_.x, view_.y, view_.z});
+}
+
 void WeatherSystem::draw_snow(Context& c, Particle& p) {
     WeatherHost& host = c.host;
     const SnowParams& snow = params_.snow;
 
-    if (!snow.hidden_rooms.empty() && contains(snow.hidden_rooms, host.room())) {
-        return;
-    }
-    if (!snow.only_rooms.empty() && !contains(snow.only_rooms, host.room())) {
+    const bool room_hides = (!snow.hidden_rooms.empty() && contains(snow.hidden_rooms, host.room())) ||
+                            (!snow.only_rooms.empty() && !contains(snow.only_rooms, host.room()));
+    // A map with weather zones asks them flake by flake below; without them the room alone decides, here.
+    const bool zoned = zones_ != nullptr && !zones_->zones().empty();
+    if (room_hides && !zoned) {
         return;
     }
 
@@ -1013,6 +1019,12 @@ void WeatherSystem::draw_snow(Context& c, Particle& p) {
         }
         if (kind != nullptr) {
             apply_aperture(c, *kind, at, p);
+        }
+    }
+    if (zoned) {
+        const sh::world::ZoneVerdict says = zone_says(true, at, p.head.y);
+        if (says == sh::world::ZoneVerdict::Hide || (says == sh::world::ZoneVerdict::Rooms && room_hides)) {
+            return;
         }
     }
     Vec3s rel;
@@ -1119,6 +1131,11 @@ void WeatherSystem::draw_rain(Context& c, Particle& p, int shift) {
             p.step = 0;
             return;
         }
+    }
+
+    if (zones_ != nullptr && !zones_->zones().empty() && p.step != 0 &&
+        zone_says(false, p.head, p.head.y) == sh::world::ZoneVerdict::Hide) {
+        return;
     }
 
     const auto project3 = [&](const Vec3& v, std::int32_t dx, std::int32_t dz) {

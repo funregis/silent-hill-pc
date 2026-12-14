@@ -159,6 +159,28 @@ SH_TEST(flags_mod_flags_get_free_bits) {
     fs::remove_all(root);
 }
 
+// A mod's weather zones bring the flags that keep their state: no flags.json line is needed.
+SH_TEST(flags_weather_zones_of_a_mod_declare_their_flags) {
+    const fs::path root = scratch("zone_flags");
+    write_text(root / "gamedata/flags.json", R"json({"flags": {"A": {}}})json");
+    write_text(root / "mods/zmod/mod.json", R"({"id": "zmod", "version": "1.0.0", "priority": 1})");
+    write_text(root / "mods/zmod/maps/map0_s00/weather_zones.json",
+               R"json({"zones": [{"id": "zmod:yard", "area": [0, 0, 4, 4]}, {"id": "other:hall", "area": [0, 0, 1, 1]},
+                                 {"id": "shed", "area": [0, 0, 1, 1]}]})json");
+    std::vector<std::string> warnings;
+    auto registry = FlagRegistry::load(root / "gamedata", root / "mods", warnings);
+    SH_CHECK(registry);
+    const FlagRegistry& r = registry.value();
+    for (const char* state : {"off", "on", "none", "snow", "rain", "weather"}) {
+        SH_CHECK(r.find(std::string("zmod:weather_yard_") + state) != nullptr);
+        SH_CHECK(r.find(std::string("zmod:weather_shed_") + state) != nullptr);
+    }
+    SH_CHECK(r.find("other:weather_hall_off") == nullptr && r.find("zmod:weather_hall_off") == nullptr);
+    SH_CHECK(warnings.empty());
+    SH_CHECK(sh::flags::weather_zone_flags(R"({"zones": []})", "zmod").empty());
+    fs::remove_all(root);
+}
+
 // A big mod declares thousands of flags: every one gets a number past the layout, the base flags keep theirs.
 SH_TEST(flags_many_mod_flags_all_assigned) {
     const fs::path root = scratch("many");

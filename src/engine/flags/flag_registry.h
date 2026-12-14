@@ -66,6 +66,11 @@ private:
 
 // Saves keep the set flags by name. `name_of(bit)` is the full id of a
 // bit or nullptr; `number_of(name)` the bit of a name or -1.
+// The declarations ({"flags": {...}}, as a flags.json) of the event flags that keep the state of the weather zones a
+// mod's maps/<map>/weather_zones.json lists: "weather_<zone>_off", "_on", "_none", "_snow", "_rain", "_weather" for
+// every zone of the mod's own namespace. Empty when the file lists none.
+std::string weather_zone_flags(std::string_view zones_json, std::string_view mod_id);
+
 using FlagNameOf = const char* (*)(int bit);
 using FlagNumberOf = int (*)(const char* name);
 

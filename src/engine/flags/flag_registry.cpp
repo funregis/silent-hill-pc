@@ -128,6 +128,29 @@ Result<int> FlagRegistry::apply(std::string_view text, std::string_view ns, std:
     return Result<int>::ok(count);
 }
 
+std::string weather_zone_flags(std::string_view zones_json, std::string_view mod_id) {
+    const auto doc = json::parse(zones_json);
+    const json::Value* zones = doc ? doc.value().find("zones") : nullptr;
+    if (zones == nullptr || !zones->is_array()) return {};
+    std::string out;
+    for (const json::Value& zone : zones->array()) {
+        const json::Value* id = zone.find("id");
+        if (id == nullptr || !id->is_string() || ids::namespace_of(ids::qualify(id->string(), mod_id)) != mod_id) {
+            continue;  // another mod's zone patched here: its flags are that mod's
+        }
+        const std::string name(ids::local_name(id->string()));
+        if (!ids::valid_local_name(name)) continue;
+        for (const char* state : {"off", "on", "none", "snow", "rain", "weather"}) {
+            out += out.empty() ? "{\"flags\": {" : ", ";
+            out += "\"weather_" + name + "_" + state + "\": {\"description\": \"The weather zone " + name +
+                   (state[0] == 'o' ? std::string(" is switched ") + state
+                                    : std::string(" has the kind ") + state + " instead of its file's") +
+                   " (sh.weather.zone_set_" + (state[0] == 'o' ? "enabled" : "kind") + ").\"}";
+        }
+    }
+    return out.empty() ? out : out + "}}";
+}
+
 Result<FlagRegistry> FlagRegistry::load(const fs::path& gamedata_dir, const fs::path& mods_dir,
                                         std::vector<std::string>& warnings) {
     FlagRegistry registry;
@@ -158,6 +181,23 @@ Result<FlagRegistry> FlagRegistry::load(const fs::path& gamedata_dir, const fs::
             if (!applied) {
                 warnings.push_back(applied.error());
             }
+        }
+    }
+    // The state of a mod's weather zones is event flags the zone files declare by being there
+    // (engine/world/weather_zones.h, zone_flag).
+    for (const mods::ModInfo& mod : mods::discover(mods_dir, mod_warnings)) {
+        std::vector<fs::path> files;
+        for (fs::directory_iterator it(mod.root / "maps", ec), end; !ec && it != end; it.increment(ec)) {
+            const fs::path file = it->path() / "weather_zones.json";
+            if (fs::is_regular_file(file, ec)) files.push_back(file);
+        }
+        std::sort(files.begin(), files.end());
+        for (const fs::path& file : files) {
+            const auto text = read_file(file);
+            const std::string declared = text ? weather_zone_flags(text.value(), mod.id) : std::string();
+            if (declared.empty()) continue;
+            auto applied = registry.apply(declared, mod.id, file.string(), warnings);
+            if (!applied) warnings.push_back(applied.error());
         }
     }
     for (const std::string& w : mod_warnings) {

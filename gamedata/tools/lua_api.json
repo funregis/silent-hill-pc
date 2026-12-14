@@ -4013,6 +4013,30 @@
       "signature": "sh.water_effect_enable()",
       "description": "Turns the water effect on."
     },
+    "sh.weather.zones": {
+      "signature": "sh.weather.zones() -> {name, ...}",
+      "description": "The names of the weather zones of the loaded map (maps/<map>/weather_zones.json), in file order."
+    },
+    "sh.weather.zone": {
+      "signature": "sh.weather.zone(name) -> {name, kind, enabled, area} | nil",
+      "description": "One weather zone by name: its full name, its kind (\"none\": no weather inside, \"snow\", \"rain\", \"weather\": that weather inside whatever the room hides), whether it is on, and area {x0, z0, x1, z1} in Q12. A name without a namespace is the calling mod's own zone first. nil when the map has no such zone."
+    },
+    "sh.weather.zone_enabled": {
+      "signature": "sh.weather.zone_enabled(name) -> bool | nil",
+      "description": "Whether the zone is on; nil when the map has no such zone."
+    },
+    "sh.weather.zone_set_enabled": {
+      "signature": "sh.weather.zone_set_enabled(name, enabled) -> true | nil, err",
+      "description": "Switches a weather zone on or off. A zone that is off decides nothing: the weather there is what the map's rooms say. The state is kept in an event flag of the zone (<mod>:weather_<zone>_off, or _on for a zone its file lists as off), so it is saved and, in a multiplayer game, shared like any other flag; sh.flag.set on that flag does the same. Only a mod's own zones have these flags."
+    },
+    "sh.weather.zone_set_kind": {
+      "signature": "sh.weather.zone_set_kind(name, kind) -> true | nil, err",
+      "description": "Changes what a weather zone does: \"none\", \"snow\", \"rain\" or \"weather\" (both). Kept in the zone's event flags <mod>:weather_<zone>_none, _snow, _rain and _weather (all clear: the kind of its file), so it is saved and shared like zone_set_enabled."
+    },
+    "sh.weather.zone_at": {
+      "signature": "sh.weather.zone_at(x, y, z) -> name | nil",
+      "description": "The enabled weather zone a point is in (Q12; the last listed of several), or nil: asked every so often with the player's position it tells a script when he comes into a zone or leaves it."
+    },
     "sh.world.cell": {
       "signature": "sh.world.cell(x, z)",
       "description": "The map cell of a point."

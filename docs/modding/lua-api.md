@@ -6,7 +6,7 @@ Every function a script can call, by table. The same text is what the in-game Lu
 
 **Units.** Positions and lengths are Q12 integers (4096 = 1 m, Y grows downwards), angles Q12 (4096 = a full turn), times Q12 seconds, health Q12 (409600 = 100), unless a line says otherwise. A character is its slot number: 0 the player, 1 and up the others. Items, flags, characters, sounds and messages are given by name.
 
-**Coverage.** 1172 functions are listed, 1172 of them described. A description that ends with "Internal: ..." names a helper of one of the base game's own scripts (`gamedata/maps/*/events.lua`, `gamedata/chara/*/behavior.lua`): it assumes that script's state, and a mod should not rely on it.
+**Coverage.** 1178 functions are listed, 1178 of them described. A description that ends with "Internal: ..." names a helper of one of the base game's own scripts (`gamedata/maps/*/events.lua`, `gamedata/chara/*/behavior.lua`): it assumes that script's state, and a mod should not rely on it.
 
 ## Contents
 
@@ -58,6 +58,7 @@ Every function a script can call, by table. The same text is what the in-game Lu
 - [`sh.ui`](#shui) — 3 of 3 described
 - [`sh.vec`](#shvec) — 4 of 4 described
 - [`sh.view`](#shview) — 1 of 1 described
+- [`sh.weather`](#shweather) — 6 of 6 described
 - [`sh.world`](#shworld) — 38 of 38 described
 - [`sh.world_object`](#shworld_object) — 6 of 6 described
 - [`sh.world_objects`](#shworld_objects) — 1 of 1 described
@@ -1485,6 +1486,19 @@ The game's timers.
 | Function | What it does |
 | --- | --- |
 | `sh.view.aabb_visible(x0, x1, y0, y1, z0, z1) -> 1 or 0` | Whether a world box (Q12) is on the screen, tested against the console's 4:3 screen plus 2 pixels whatever the window or graphics settings, so behaviour does not change with the PC view. Same as sh.entity.aabb_visible. |
+
+## sh.weather
+
+Weather zones of the loaded map ([data.md](data.md#weather-zones)).
+
+| Function | What it does |
+| --- | --- |
+| `sh.weather.zone(name) -> {name, kind, enabled, area} \| nil` | One weather zone by name: its full name, its kind ("none": no weather inside, "snow", "rain", "weather": that weather inside whatever the room hides), whether it is on, and area {x0, z0, x1, z1} in Q12. A name without a namespace is the calling mod's own zone first. nil when the map has no such zone. |
+| `sh.weather.zone_at(x, y, z) -> name \| nil` | The enabled weather zone a point is in (Q12; the last listed of several), or nil: asked every so often with the player's position it tells a script when he comes into a zone or leaves it. |
+| `sh.weather.zone_enabled(name) -> bool \| nil` | Whether the zone is on; nil when the map has no such zone. |
+| `sh.weather.zone_set_enabled(name, enabled) -> true \| nil, err` | Switches a weather zone on or off. A zone that is off decides nothing: the weather there is what the map's rooms say. The state is kept in an event flag of the zone (<mod>:weather_<zone>_off, or _on for a zone its file lists as off), so it is saved and, in a multiplayer game, shared like any other flag; sh.flag.set on that flag does the same. Only a mod's own zones have these flags. |
+| `sh.weather.zone_set_kind(name, kind) -> true \| nil, err` | Changes what a weather zone does: "none", "snow", "rain" or "weather" (both). Kept in the zone's event flags <mod>:weather_<zone>_none, _snow, _rain and _weather (all clear: the kind of its file), so it is saved and shared like zone_set_enabled. |
+| `sh.weather.zones() -> {name, ...}` | The names of the weather zones of the loaded map (maps/<map>/weather_zones.json), in file order. |
 
 ## sh.world
 

@@ -68,6 +68,7 @@ GROUPS = {
     "sh.sound": "Sounds by registry name: playing, positions, the sound driver.",
     "sh.story": "The stories of mods and the story of the game played ([mod-json.md](mod-json.md#stories)).",
     "sh.timer": "The game's timers.",
+    "sh.weather": "Weather zones of the loaded map ([data.md](data.md#weather-zones)).",
     "sh.world": "The loaded world: ground, rays, walkable points, pickups, effect slots.",
 }
 

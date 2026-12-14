@@ -6,6 +6,8 @@
 
 #include "framework/sh_test.h"
 
+#include <set>
+
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -338,4 +340,87 @@ SH_TEST(weather_rain_sound_follows_the_count) {
         w.update(host, words, frame(), 1);
     }
     SH_CHECK(host.starts == 1 && host.loops > 0);
+}
+
+namespace zw = sh::world;
+
+SH_TEST(weather_zones_parse_and_judge) {
+    const auto read = zw::parse_weather_zones(R"({"zones": [
+        {"id": "m:yard", "area": [0, 0, 20, 20], "kind": "snow"},
+        {"id": "m:house", "area": [4, 4, 10, 10], "kind": "none", "height": [-3, 0.5],
+         "openings": [[[10, 6], [10, 8]]]},
+        {"id": "m:shed", "area": [14, 14, 16, 16], "enabled": false}]})");
+    SH_CHECK(static_cast<bool>(read));
+    if (!read) return;
+    const std::vector<zw::WeatherZone>& zones = read.value();
+    SH_CHECK(zones.size() == 3 && zones[1].openings.size() == 1 && zones[1].has_height && !zones[2].enabled);
+    const auto at = [](double x, double y, double z) {
+        return zw::ZonePoint{static_cast<std::int32_t>(x * 4096), static_cast<std::int32_t>(y * 4096),
+                        static_cast<std::int32_t>(z * 4096)};
+    };
+    using V = zw::ZoneVerdict;
+    const zw::ZonePoint outside = at(30, -1.5, 30), in_yard = at(2, -1.5, 2), in_house = at(7, -1.5, 7);
+    // No zone at the place and none round the camera: the rooms decide. No zones at all: always.
+    SH_CHECK(zw::zone_verdict(zones, true, at(40, -1, 40), outside) == V::Rooms);
+    SH_CHECK(zw::zone_verdict({}, true, in_house, in_house) == V::Rooms);
+    // The yard has snow whatever the room hides, and no rain of its own.
+    SH_CHECK(zw::zone_verdict(zones, true, at(2, -2, 15), in_yard) == V::Show);
+    SH_CHECK(zw::zone_verdict(zones, false, at(2, -2, 15), in_yard) == V::Hide);
+    // Nothing falls inside the house, seen from anywhere; above its height it is the yard again.
+    SH_CHECK(zw::zone_verdict(zones, true, at(6, -1, 6), in_yard) == V::Hide);
+    SH_CHECK(zw::zone_verdict(zones, true, at(6, -1, 6), in_house) == V::Hide);
+    SH_CHECK(zw::zone_verdict(zones, true, at(6, -5, 6), in_yard) == V::Show);
+    // From inside the house the yard's snow is seen through the window on its east wall, and through no wall.
+    SH_CHECK(zw::zone_verdict(zones, true, at(13, -1.5, 7), in_house) == V::Show);
+    SH_CHECK(zw::zone_verdict(zones, true, at(7, -1.5, 13), in_house) == V::Hide);
+    SH_CHECK(zw::zone_verdict(zones, true, at(13, -1.5, 2), in_house) == V::Hide);
+    // A zone switched off is not there. The state is event flags: the zone's own and the story's.
+    SH_CHECK(zw::zone_verdict(zones, true, at(15, -1, 15), in_yard) == V::Show);
+    SH_CHECK(zw::zone_flag("m:shed", "on") == "m:weather_shed_on");
+    zw::WeatherZones table;
+    table.set(zones);
+    std::set<std::string> flags;
+    const auto follow = [&] { table.follow_flags([&](const std::string& n) { return flags.count(n) != 0; }); };
+    const auto write = [&](const std::vector<std::pair<std::string, bool>>& changes) {
+        for (const auto& [name, value] : changes) value ? (void)flags.insert(name) : (void)flags.erase(name);
+        follow();
+    };
+    follow();
+    SH_CHECK(!table.find("m:shed")->enabled && table.find("m:yard")->kind == zw::ZoneKind::Snow);
+    write(zw::WeatherZones::flags_for_enabled(*table.find("m:shed"), true));
+    SH_CHECK(flags == std::set<std::string>{"m:weather_shed_on"});
+    SH_CHECK(zw::zone_verdict(table.zones(), true, at(15, -1, 15), in_yard) == V::Hide);
+    write(zw::WeatherZones::flags_for_enabled(*table.find("m:yard"), false));
+    SH_CHECK(flags.count("m:weather_yard_off") == 1 && !table.find("m:yard")->enabled);
+    write(zw::WeatherZones::flags_for_enabled(*table.find("m:yard"), true));
+    write(zw::WeatherZones::flags_for_kind(*table.find("m:yard"), zw::ZoneKind::None));
+    SH_CHECK(flags.count("m:weather_yard_none") == 1);
+    SH_CHECK(zw::zone_verdict(table.zones(), true, at(2, -2, 15), outside) == V::Hide);
+    write(zw::WeatherZones::flags_for_kind(*table.find("m:yard"), zw::ZoneKind::Rain));
+    SH_CHECK(flags.count("m:weather_yard_none") == 0 && table.find("m:yard")->kind == zw::ZoneKind::Rain);
+    // The file's own kind again needs no flag.
+    write(zw::WeatherZones::flags_for_kind(*table.find("m:yard"), zw::ZoneKind::Snow));
+    SH_CHECK(flags == std::set<std::string>{"m:weather_shed_on"} && table.find("m:yard")->kind == zw::ZoneKind::Snow);
+    // A zone follows story flags with no script.
+    const auto story = zw::parse_weather_zones(R"({"zones": [{"id": "m:a", "area": [0, 0, 4, 2],
+        "enabled_when": "m:night", "disabled_when": ["m:roof_mended", "m:over"]}]})");
+    SH_CHECK(static_cast<bool>(story));
+    if (story) {
+        zw::WeatherZones t;
+        t.set(story.value());
+        std::set<std::string> f;
+        const auto on = [&] {
+            t.follow_flags([&](const std::string& n) { return f.count(n) != 0; });
+            return t.zones()[0].enabled;
+        };
+        SH_CHECK(!on());
+        f.insert("m:night");
+        SH_CHECK(on());
+        f.insert("m:over");
+        SH_CHECK(!on());
+    }
+    SH_CHECK(table.at(in_house) != nullptr && table.at(in_house)->id == "m:house" && table.at(outside) == nullptr);
+    // Wrong records fail the file.
+    SH_CHECK(!zw::parse_weather_zones(R"({"zones": [{"id": "m:a", "area": [4, 0, 0, 2]}]})"));
+    SH_CHECK(!zw::parse_weather_zones(R"({"zones": [{"id": "m:a", "area": [0, 0, 4, 2], "kind": "fog"}]})"));
 }
