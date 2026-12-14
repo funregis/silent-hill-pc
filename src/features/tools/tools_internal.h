@@ -13,6 +13,7 @@
 #include "formats/common/status.h"
 
 #include "engine/maps/map_runtime.h"
+#include "features/tools/tools.h"
 
 namespace sh::tools {
 
@@ -84,12 +85,69 @@ struct EventInfo {
 int map_event_count();
 EventInfo map_event_info(int index);
 std::string map_spawn_label(int row);
+// The things of the loaded map the map overlays know (events, doors, spawns, objects, camera zones, collision
+// triggers, rooms, the scripts' live things, map points), for the map editor's lists and selection.
+struct MapMarker {
+    std::string kind;  // "event", "door", "spawn", "object", "camera", "collision", "room", "live", "point"
+    int index = 0;
+    Vec3 pos;
+    std::string label;
+    bool area = false;  // its place is the rectangle below
+    double min_x = 0, max_x = 0, min_z = 0, max_z = 0;
+    double radius = 0;   // a script's mark
+    bool script = false; // a mark a script made (sh.world.mark)
+    std::string id;      // of a script's mark
+    std::string origin;  // the script call that made it, "file:line < callers"
+};
+std::vector<MapMarker> map_markers();
+// Selects a marker for the overlays and the inspector; an unknown kind clears the selection.
+bool select_map_marker(const std::string& kind, int index);
+bool map_marker_selection(std::string* kind, int* index);
+// The inspector's fields of the selected marker, into the current window.
+void draw_map_marker_details();
+void set_map_selection_colour(const Color& colour);
+// How far markers and their labels are drawn and whether what the flags shut now is left out; null keeps a value.
+void map_marker_reach(float* distance, float* label_distance, bool* live);
+// The overlay id of a kind of marker ("map.events"), "" for an unknown kind.
+const char* map_marker_overlay(const std::string& kind);
 // "gamedata/<relative>  + mods: a b": the file of a kind of data and the active mods that have a copy of it.
 std::string data_source(const std::string& relative);
 // The next presented frame to a PNG, with or without the tool UI.
 void request_shot(const std::string& path, bool with_ui);
 bool set_overlay_enabled(const std::string& id, bool on);
 bool overlay_enabled(const std::string& id);
+
+// A panel shown or closed by its id ("all": every panel); false when there is none.
+bool set_panel_open(const std::string& id, bool open);
+// Every panel's id and whether it is open.
+std::vector<std::pair<std::string, bool>> panel_states();
+// The panels (ids) a tool docks at the left, the right and the bottom of the picture, tabs in this order: the
+// layout "Reset layout" of the Panels menu builds, and with `rebuild` the one built now.
+void dock_panels(std::vector<std::string> left, std::vector<std::string> right, std::vector<std::string> bottom,
+                 bool rebuild);
+// The view is drawn into the part of the picture the docked panels leave free (a tool asks for it every frame it
+// wants it; off: the whole picture).
+void fit_view_to_free_area(bool fit);
+// Opens a panel and brings it to the front: its tab where it is docked with others.
+void show_panel(const std::string& id);
+// A list of a tool has the keyboard (its arrows and pages move its rows): the map and room keys wait.
+bool list_has_keys();
+// True when this run found a layout kept by an earlier one.
+bool layout_restored();
+// The editor opens again by itself once the map is in play: after a reload of the map's data closed it.
+void reopen_after_load();
+// Takes that back: nothing loaded after all.
+void cancel_reopen();
+// The game let run from the editor keeps the map's own events held (until the editor opens again).
+void hold_events_in_play(bool hold);
+// The story of the running game (empty: the game's own).
+const std::string& game_story();
+// `fn` draws world objects of a tool after the map's own, every frame (the world object runtime's tool hook, shared).
+void add_world_draw(void (*fn)());
+// `fn` runs at every frame's update, the editor open or not.
+void add_frame_update(void (*fn)());
+// A shot asked with request_shot has not been taken yet.
+bool shot_pending();
 
 // Opens <root>/<rel> of the mod `mod` in the Lua editor panel (lua_editor.cpp); the mod need not be running.
 Result<void> open_in_lua_editor(const std::filesystem::path& root, const std::string& rel, const std::string& mod);

@@ -21,7 +21,8 @@ docs/modding/
   events.md                the event bus and the catalogue of events
   lua-api.md               reference of the sh.* functions (generated from gamedata/tools/lua_api.json)
   tools.md                 the built-in editor (F2), its panels, the Lua editor, the console
-  editor.md                the map editor
+  editor.md                making a mod in the editor: triggers, spawns, pickups, scripts
+  map-editor.md            the map editor (--mapeditor): placed models, collision, copies of map pieces, MCP
   rig-transfer.md          your own character model on a skeleton of the game
   translation.md           adding a language, the translation workflow
   translation-handbook.md  the translator's handbook: markup to keep, the message window, glossaries, notes per language

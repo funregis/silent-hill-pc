@@ -8,13 +8,15 @@ The game carries its own modding tools: an editor that stops the game and lets y
 
 *Options > Interface > Modding Tools (F2)*, or `modding_tools = 1` in `config.cfg`. Then **F2** during free gameplay (or the console command `editor`) opens the editor. It opens only while the player controls Harry: not in a cutscene, a message, a menu or the pause.
 
+The game can also start straight in the editor, to build what a mod adds to a map: `./SilentHillPC --mapeditor --map <map> --mod <mod>` ([map-editor.md](map-editor.md)).
+
 While the editor is open the game stands still: no AI, no events, no timers. Leaving it (F2, `editor off`) restores everything the editor borrowed — fog, draw distance, brightness, the camera — and the game continues unchanged. Only explicit actions change the game: "Place player here", "Teleport player", "Warp", and the edits of the placement editor, which last until the map is loaded again.
 
 ## The editor
 
-**The camera** flies free: hold the right mouse button to look, W A S D to fly, Q / C down and E up, Shift faster, Ctrl slower, the wheel changes the speed.
+**The camera** flies free: hold the right mouse button to look and, while it is held, W A S D to fly, Q down and E up; the wheel changes the speed. Shift held with them makes the flight fast; Ctrl and Alt never move the camera in the tools (they belong to the editing keys), and Shift without the right button is the selection's key.
 
-**The menu bar** has the list of maps by area (a click warps to a map; PageUp and PageDown go to the previous and next map), the rooms of the current map (Shift+PageUp and Shift+PageDown), a scale slider for the interface, and the menus *Panels* and *Overlays*.
+**The menu bar** has the list of maps by area (a click warps to a map; PageUp and PageDown go to the previous and next map), the rooms of the current map (Shift+PageUp and Shift+PageDown), a scale slider for the interface, and the menus *Panels* and *Overlays*. The panels dock: drag one by its title to the left, the right or the bottom edge of the window, or onto another panel to make them tabs, or leave it floating; the layout is kept between runs in `editor_layout.ini` beside the game, and *Panels > Reset layout* drops it.
 
 ### Viewer
 
@@ -108,7 +110,7 @@ The engine notes the script line when the thing is made, so a mod needs nothing 
 
 **Teleporting.** *Player here*, *Player to the cursor* and the room buttons of the menu bar hold the player at the place until its floor has loaded. Every teleport of the tools and of the console (`tp`, `goto`) takes the play camera along in the same frame: it is put behind the player as after a map load, and the camera zone of the place takes over from there. `sh.player.set_pos` of a script does not move the camera: a scene sets its own.
 
-The console command `edit` does all of this for scripted runs (`help edit`), and `editormouse` clicks and drags at a place of the picture or at a world point where no pointer exists.
+The console command `edit` does all of this for scripted runs (`help edit`), and `editormouse` clicks and drags at a place of the picture or at a world point where no pointer exists (`shift+click`, `ctrl+click`: with the key held, as a row of a list is clicked; `shift+drag`, `shift+dragw`: a drag with the key held); `editorkey` presses a key there (`editorkey tab`, `editorkey ctrl+c`, `editorkey shift+down`, `editorkey pagedown`, `home`, `end`), and `editorfly` holds the flight keys for some frames (`editorfly look+w 40`).
 
 ### Asset panels
 
@@ -186,7 +188,7 @@ Switching mods on and off and their order always need a restart.
 | `shot [file]` | save a screenshot |
 | `log` | log categories and levels |
 | `sounds` | what sounds now: the radio (on or off, whom its two static channels follow, the monsters in reach) and every sound file playing with its level |
-| `editor`, `editorview`, `editorroom`, `editorcam`, `editorpick`, `editormouse`, `editortexture`, `editormodel`, `luaedit` | drive the editor from the console, for scripted runs |
+| `editor`, `editorview`, `editorroom`, `editorcam`, `editorpick`, `editormouse`, `editorkey`, `editortexture`, `editormodel`, `luaedit` | drive the editor from the console, for scripted runs |
 | `edit list\|select\|set\|rot\|radius\|undo\|reset\|origin\|copy\|cursor\|path\|tp ...` | the placement editor: select a thing of the map, move, turn and resize it, print where it is written and its corrected line; the cursor point and the path |
 
 **The debug menu** (F10, with *Options > Interface > Debug Options* on, or the console's `debugmenu`) opens in the look of the Options screen with the game in full view behind it (no darkening, unlike the pause menu). Its pages are the submenus of the menu `debug` (`gamedata/menus/debug.lua`): *Harry* (god mode, noclip, unseen by enemies, endless ammo, health), *World* (enter a map, start it over, the map of a new game, clear enemies nearby), *Items*, *Spawn* (with a turntable of the chosen character), *View* (the free camera, its fog and speed, the animation inspector, the collision view, turbo, the frame counter, the profiler) and *Records* (event flags, the performance recorder, the camera shot and Harry's spot to the log).

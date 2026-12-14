@@ -16,6 +16,7 @@
 
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <string>
@@ -97,6 +98,10 @@ void defer(std::function<void()> fn);
 // Runs a console line (as typed in the console) at the next update.
 void run_command(const std::string& line);
 void copy_to_clipboard(const std::string& text);
+// More items for the "Editor" menu of the menu bar, drawn after its own (inside the open menu).
+void set_editor_menu(std::function<void()> fn);
+// Whether the cross at the last clicked point is drawn (on by default; a tool with a cursor of its own draws that).
+void set_pick_marker(bool shown);
 // The camera ray through the pointer of this frame (metres, `dir` unit) and the pointer in overlay pixels; false
 // when there is no view yet. Whether the pointer is over a panel is ImGui's WantCaptureMouse.
 bool pointer_ray(Vec3* origin, Vec3* dir);
@@ -104,6 +109,27 @@ bool pointer_ray(Vec3* origin, Vec3* dir);
 bool ray_surface(const Vec3& origin, const Vec3& dir, Vec3* point, double reach = 400.0);
 // A world point on the overlay (ImGui screen pixels); false behind the camera.
 bool project(const Vec3& p, float* x, float* y);
+// The depth picture: a tool that wants its lines hidden behind the world draws the world's triangles into it
+// (depth_clear, then depth_add for each mesh: points as x y z in metres, triangles as three point numbers) whenever
+// the view or the world changed; the picture stays until cleared again or forgotten. set_depth_mode says what
+// Draw3D does with it from then on: 0 draws everything (the default), 1 leaves out what a surface hides, 2 draws
+// the hidden parts faint. point_hidden asks it about one point.
+void depth_clear();
+void depth_forget();
+void depth_add(const double* points, std::size_t point_count, const int* triangles, std::size_t triangle_count);
+void set_depth_mode(int mode);
+bool point_hidden(const Vec3& p);
+// Where world triangles are seen, cell by cell of the depth picture: `seen` gets a byte a cell, row by row (255: a
+// triangle covers the cell's middle and no surface of the picture stands before it there), `rect` the overlay
+// pixels the cells cover. A fill drawn through it ends at the edge of what hides it, not at the borders of its own
+// triangles. false: there is no depth picture.
+struct DepthCells {
+    int w = 0, h = 0;
+    float rect[4] = {0, 0, 0, 0};  // x0, y0, x1, y1
+    std::vector<unsigned char> seen;
+};
+bool depth_cells(const double* points, std::size_t point_count, const int* triangles, std::size_t triangle_count,
+                 DepthCells* out);
 // The interface scale (1 at 720 lines): sizes in pixels are multiplied by it.
 float ui_scale();
 // The last world pick of the left button (hit false when none yet).

@@ -222,7 +222,7 @@ struct Install {
         register_command();
         register_panel({"tools.placement", "Placement", "World", &draw_panel, false, true});
         register_selection_handler("tools.placement", 50, &on_pick);
-        sh::world::WorldObjectRuntime::set_tool_draw(&draw_preview);
+        add_world_draw(&draw_preview);
     }
 };
 

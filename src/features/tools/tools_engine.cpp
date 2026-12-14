@@ -4,6 +4,7 @@
 // The engine settings the editor borrows while it is open (tools_internal.h) and the viewer settings' keys in
 // config.cfg. Everything taken here is given back by leave_editor (tools_host.cpp).
 
+#include "engine/devtools/map_editor_start.h"
 #include "features/tools/tools_internal.h"
 
 #include <cstdio>
@@ -48,7 +49,10 @@ float number(const char* key, float fallback, float lo, float hi) {
 
 const char* config_value(const char* key) { return sh::mods::extra_config().value(key); }
 
-bool tools_enabled() { return sh::config::settings().moddingTools != 0; }
+// The map editor's start (--mapeditor) needs no setting: the argument asked for the tools.
+bool tools_enabled() {
+    return sh::config::settings().moddingTools != 0 || sh::devtools::map_editor_start().requested;
+}
 
 bool world_fog_enabled() { return sh::app::view::fog_enabled(); }
 void set_world_fog_enabled(bool on) { sh::app::view::set_fog_enabled(on); }

@@ -7,12 +7,15 @@
 // console commands `editor` and `editorshot`.
 
 #include "engine/devtools/free_camera_api.h"
+#include "engine/devtools/map_editor_start.h"
+#include "engine/runtime/world_object_runtime.h"
 #include "features/tools/tools.h"
 #include "features/tools/tools_internal.h"
 
 #include <SDL3/SDL.h>
 #include <imgui.h>
 #include <imgui_impl_sdl3.h>
+#include <imgui_internal.h>
 
 #include <algorithm>
 #include <deque>
@@ -67,6 +70,7 @@ constexpr double kPickReach = 400.0 * kGeomPerMetre;
 struct PanelEntry {
     Panel panel;
     bool open = true;
+    int front_frames = 0;  // counts down to the frame its tab is brought to the front of its dock
 };
 
 struct OverlayEntry {
@@ -84,6 +88,15 @@ struct Host {
     bool font_loaded = false;
     float ui_scale = 0.0f;  // the style's scale, set at the first draw
     float ui_scale_edit = 0.0f;  // the menu bar's slider while it is dragged (applied on release)
+    // Docking: the panels a tool wants along the sides (ids), built when asked for; the layout itself is ImGui's
+    // settings file beside the executable.
+    std::string layout_path;
+    bool layout_restored = false;
+    std::vector<std::string> dock_left, dock_right, dock_bottom;
+    bool dock_build = false;
+    int dock_focus_frames = 0;
+    bool fit_view = false;      // the view keeps to the free middle of the dock area
+    float free_area[4] = {};    // that middle: x, y, w, h in overlay pixels (w 0: not known yet)
     std::vector<PanelEntry> panels;
     std::vector<OverlayEntry> overlays;
     std::vector<HandlerEntry> handlers;
@@ -96,6 +109,8 @@ struct Host {
     int shot_frames = 0;
     bool shot_window = false;  // the window form (shotwin)  // frames until the capture (the UI must be drawn, or left out, in a whole frame first)
     bool hide_ui_this_frame = false;
+    std::function<void()> editor_menu;  // more items of the menu bar's "Editor"
+    bool pick_marker = true;
     bool scripted_pick = false;
     // A scripted turn (`editorturn`): angle units added to the camera's aim at each of the next updates.
     int turn_frames = 0;
@@ -107,8 +122,15 @@ struct Host {
         bool world = false;  // `at` is a world point (metres), projected when the step runs; else picture fractions
         Vec3 at;
         bool down = false;
+        int mods = 0;  // 1 Ctrl, 2 Shift held with the step (a click in a list), -1: the keyboard's own
     };
     std::deque<MouseStep> mouse_steps;
+    // Keys of scripted runs: each is held for one frame (with its modifiers) and let go the next.
+    struct KeyStep {
+        int key = 0;
+        bool ctrl = false, shift = false, down = false;
+    };
+    std::deque<KeyStep> key_steps;
     bool mouse_scripted = false;
     bool mouse_down = false;
     float mouse_at[2] = {0.f, 0.f};  // overlay pixels
@@ -257,7 +279,15 @@ void init_imgui() {
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
     ImGuiIO& io = ImGui::GetIO();
-    io.IniFilename = nullptr;  // layouts are not written next to the exe
+    // The layout of the panels (docked, floating, tab order, sizes) is kept between runs beside the executable.
+    h.layout_path = std::string(PcPaths_ExeDir()) + "/editor_layout.ini";
+    h.layout_restored = SDL_GetPathInfo(h.layout_path.c_str(), nullptr);
+    io.IniFilename = h.layout_path.c_str();
+    io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;
+    io.ConfigWindowsMoveFromTitleBarOnly = true;
+    // The drawer below reads ImDrawCmd::VtxOffset: a list of more than 65535 corners (a large mesh's lines) is then
+    // split instead of its numbers wrapping round into wild shapes.
+    io.BackendFlags |= ImGuiBackendFlags_RendererHasVtxOffset;
     io.ConfigFlags |= ImGuiConfigFlags_NoMouseCursorChange;  // the engine owns the OS pointer (hidden)
     io.MouseDrawCursor = true;                               // the pointer is drawn with the UI
     ImGui_ImplSDL3_InitForOther(g_window);
@@ -290,6 +320,7 @@ struct Saved {
 };
 Saved s_saved;
 
+bool s_hold_play = false;   // the game runs from the editor with the map's own events held
 bool s_reenter = false;     // a warp left the editor: open it again when the new map is in play
 int s_reenter_frames = 0;   // frames waited for it
 
@@ -356,6 +387,7 @@ void apply_viewer() {
 
 void enter_editor() {
     if (tool_mode_active()) return;
+    s_hold_play = false;
     if (const auto blocked = sh::coop::link().cheats_blocked; blocked != nullptr && blocked()) {
         SH_ECHO("%s", sh::i18n::ui_text("ui.coop.cheats_off"));
         return;
@@ -412,6 +444,7 @@ void leave_editor() {
     if (!tool_mode_active()) return;
     sh::devtools::ToolMode& mode = sh::devtools::tool_mode();
     mode.active = false;
+    sh::devtools::set_free_camera_window(0, 0, 1.0f);
     mode.run_frames = 0;
     mode.mouse_look = mode.keyboard_captured = mode.wheel_captured = false;
     scene::viewer_overrides() = scene::ViewerOverrides{};
@@ -492,6 +525,83 @@ void warp_to_map(const std::string& map) {
     });
 }
 
+std::vector<std::pair<std::string, bool>> panel_states() {
+    std::vector<std::pair<std::string, bool>> out;
+    for (const PanelEntry& e : host().panels) out.emplace_back(e.panel.id, e.open);
+    return out;
+}
+
+void dock_panels(std::vector<std::string> left, std::vector<std::string> right, std::vector<std::string> bottom,
+                 bool rebuild) {
+    Host& h = host();
+    h.dock_left = std::move(left);
+    h.dock_right = std::move(right);
+    h.dock_bottom = std::move(bottom);
+    if (rebuild) h.dock_build = true;
+}
+
+bool layout_restored() { return host().layout_restored; }
+
+void fit_view_to_free_area(bool fit) { host().fit_view = fit; }
+
+void show_panel(const std::string& id) {
+    for (PanelEntry& e : host().panels) {
+        if (e.panel.id != id) continue;
+        e.open = true;
+        e.front_frames = 2;  // a window just opened joins its dock in its first frame
+    }
+}
+
+bool set_panel_open(const std::string& id, bool open) {
+    bool found = false;
+    for (PanelEntry& e : host().panels) {
+        if (id == "all" || e.panel.id == id) {
+            e.open = open;
+            found = true;
+        }
+    }
+    return found;
+}
+
+void cancel_reopen() { s_reenter = false; }
+
+void hold_events_in_play(bool hold) { s_hold_play = hold; }
+
+const std::string& game_story() { return played_story(); }
+
+void reopen_after_load() {
+    s_reenter = true;
+    s_keep_view_story = true;
+    s_reenter_frames = 0;
+    s_play_frames = 0;
+    sh::devtools::tool_mode().hold_events = true;
+}
+
+namespace {
+
+std::vector<void (*)()>& world_draws() {
+    static std::vector<void (*)()> list;
+    return list;
+}
+
+std::vector<void (*)()>& frame_updates() {
+    static std::vector<void (*)()> list;
+    return list;
+}
+
+}  // namespace
+
+void add_world_draw(void (*fn)()) {
+    world_draws().push_back(fn);
+    sh::world::WorldObjectRuntime::set_tool_draw([] {
+        for (void (*draw)() : world_draws()) draw();
+    });
+}
+
+void add_frame_update(void (*fn)()) { frame_updates().push_back(fn); }
+
+bool shot_pending() { return host().shot_frames > 0; }
+
 void request_shot(const std::string& path, bool with_ui) {
     Host& h = host();
     h.shot_path = path;
@@ -561,6 +671,9 @@ void run_command(const std::string& line) {
     defer([line] { run_command_now(line); });
 }
 
+void set_editor_menu(std::function<void()> fn) { host().editor_menu = std::move(fn); }
+void set_pick_marker(bool shown) { host().pick_marker = shown; }
+
 void copy_to_clipboard(const std::string& text) {
     SDL_SetClipboardText(text.c_str());
     SH_LOG("[EDITOR] copied: %s", text.c_str());
@@ -615,6 +728,220 @@ void place_camera(const Vec3& position, double yaw_deg, double pitch_deg) {
 
 // --- Draw3D ---
 
+// --- the depth picture: what hides the lines ---
+
+namespace {
+
+// A coarse picture of how far the world's surfaces are, drawn by a tool from triangles it gives; lines and dots of
+// Draw3D are then left out (or drawn faint) where a surface stands before them.
+struct DepthPicture {
+    int w = 0, h = 0;
+    float x0 = 0, y0 = 0, cell = 4.0f;  // overlay pixels of its corner and of one of its cells
+    std::vector<float> far;             // view depth by cell; a large number where nothing is
+    bool filled = false;
+    int mode = 0;  // 0 everything is drawn, 1 hidden parts are left out, 2 hidden parts are drawn faint
+};
+DepthPicture s_depth;
+
+// true: a surface stands before the point (view space).
+bool depth_hides(const double v[3]) {
+    if (!s_depth.filled) return false;
+    float x, y;
+    view_to_screen(v, &x, &y);
+    const int cx = static_cast<int>((x - s_depth.x0) / s_depth.cell);
+    const int cy = static_cast<int>((y - s_depth.y0) / s_depth.cell);
+    if (cx < 0 || cy < 0 || cx >= s_depth.w || cy >= s_depth.h) return false;
+    // The nearest of the cell and its neighbours would eat lines lying on a surface: the farthest is asked, so a
+    // line is hidden only where the surface covers its whole surroundings.
+    float surface = 0.0f;
+    for (int dy = -1; dy <= 1; ++dy)
+        for (int dx = -1; dx <= 1; ++dx) {
+            const int nx = std::clamp(cx + dx, 0, s_depth.w - 1), ny = std::clamp(cy + dy, 0, s_depth.h - 1);
+            surface = std::max(surface, s_depth.far[static_cast<std::size_t>(ny * s_depth.w + nx)]);
+        }
+    return v[2] > surface * 1.01 + 0.04 * kGeomPerMetre;
+}
+
+// A line cut to the screen (and a margin) before it is handed over: one clipped at the eye's plane ends very far
+// off the screen, where the drawer's arithmetic no longer holds a width.
+void add_line(ImDrawList* list, ImVec2 a, ImVec2 b, ImU32 color, float thick) {
+    const ImVec2 size = ImGui::GetIO().DisplaySize;
+    const float lo_x = -64.0f, lo_y = -64.0f, hi_x = size.x + 64.0f, hi_y = size.y + 64.0f;
+    float t0 = 0.0f, t1 = 1.0f;
+    const float dx = b.x - a.x, dy = b.y - a.y;
+    const auto cut = [&t0, &t1](float p, float q) {
+        if (p == 0.0f) return q >= 0.0f;
+        const float r = q / p;
+        if (p < 0.0f) {
+            if (r > t1) return false;
+            t0 = std::max(t0, r);
+        } else {
+            if (r < t0) return false;
+            t1 = std::min(t1, r);
+        }
+        return true;
+    };
+    if (!cut(-dx, a.x - lo_x) || !cut(dx, hi_x - a.x) || !cut(-dy, a.y - lo_y) || !cut(dy, hi_y - a.y)) return;
+    list->AddLine(ImVec2(a.x + dx * t0, a.y + dy * t0), ImVec2(a.x + dx * t1, a.y + dy * t1), color, thick);
+}
+
+Color fainter(Color c) {
+    c.a *= 0.22f;
+    return c;
+}
+
+}  // namespace
+
+void depth_clear() {
+    if (!s_view.valid) {
+        s_depth.filled = false;
+        return;
+    }
+    const ImVec2 size = ImGui::GetIO().DisplaySize;
+    s_depth.cell = 2.0f;
+    s_depth.x0 = 0.0f;
+    s_depth.y0 = 0.0f;
+    s_depth.w = std::max(1, static_cast<int>(size.x / s_depth.cell) + 1);
+    s_depth.h = std::max(1, static_cast<int>(size.y / s_depth.cell) + 1);
+    s_depth.far.assign(static_cast<std::size_t>(s_depth.w * s_depth.h), 1e30f);
+    s_depth.filled = true;
+}
+
+void depth_forget() { s_depth.filled = false; }
+
+void depth_add(const double* points, std::size_t point_count, const int* triangles, std::size_t triangle_count) {
+    if (!s_depth.filled || !s_view.valid) return;
+    struct Seen {
+        float x, y, z;
+        bool ok;
+    };
+    std::vector<Seen> seen(point_count);
+    for (std::size_t i = 0; i < point_count; ++i) {
+        double v[3];
+        to_view({points[i * 3], points[i * 3 + 1], points[i * 3 + 2]}, v);
+        seen[i].ok = v[2] >= kNearView;
+        if (!seen[i].ok) continue;
+        float x, y;
+        view_to_screen(v, &x, &y);
+        seen[i] = {(x - s_depth.x0) / s_depth.cell, (y - s_depth.y0) / s_depth.cell, static_cast<float>(v[2]), true};
+    }
+    const float w = static_cast<float>(s_depth.w), h = static_cast<float>(s_depth.h);
+    for (std::size_t t = 0; t < triangle_count; ++t) {
+        const int ia = triangles[t * 3], ib = triangles[t * 3 + 1], ic = triangles[t * 3 + 2];
+        if (ia < 0 || ib < 0 || ic < 0 || static_cast<std::size_t>(ia) >= point_count ||
+            static_cast<std::size_t>(ib) >= point_count || static_cast<std::size_t>(ic) >= point_count)
+            continue;
+        const Seen &a = seen[static_cast<std::size_t>(ia)], &b = seen[static_cast<std::size_t>(ib)],
+                   &c = seen[static_cast<std::size_t>(ic)];
+        // A triangle that passes the eye is left out: the picture is a little open at the viewer's feet.
+        if (!a.ok || !b.ok || !c.ok) continue;
+        const float lo_x = std::min({a.x, b.x, c.x}), hi_x = std::max({a.x, b.x, c.x});
+        const float lo_y = std::min({a.y, b.y, c.y}), hi_y = std::max({a.y, b.y, c.y});
+        if (hi_x < 0.0f || hi_y < 0.0f || lo_x >= w || lo_y >= h) continue;
+        const float area = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+        if (std::abs(area) < 1e-6f) continue;
+        const int x_from = std::max(0, static_cast<int>(std::floor(lo_x)));
+        const int x_to = std::min(s_depth.w - 1, static_cast<int>(hi_x));
+        const int y_from = std::max(0, static_cast<int>(std::floor(lo_y)));
+        const int y_to = std::min(s_depth.h - 1, static_cast<int>(hi_y));
+        for (int y = y_from; y <= y_to; ++y)
+            for (int x = x_from; x <= x_to; ++x) {
+                const float px = static_cast<float>(x) + 0.5f, py = static_cast<float>(y) + 0.5f;
+                const float wa = ((b.x - px) * (c.y - py) - (b.y - py) * (c.x - px)) / area;
+                const float wb = ((c.x - px) * (a.y - py) - (c.y - py) * (a.x - px)) / area;
+                const float wc = 1.0f - wa - wb;
+                if (wa < 0.0f || wb < 0.0f || wc < 0.0f) continue;
+                const float z = wa * a.z + wb * b.z + wc * c.z;
+                float& at = s_depth.far[static_cast<std::size_t>(y * s_depth.w + x)];
+                if (z < at) at = z;
+            }
+    }
+}
+
+bool depth_cells(const double* points, std::size_t point_count, const int* triangles, std::size_t triangle_count,
+                 DepthCells* out) {
+    if (!s_depth.filled || !s_view.valid || out == nullptr) return false;
+    out->w = s_depth.w;
+    out->h = s_depth.h;
+    out->rect[0] = s_depth.x0;
+    out->rect[1] = s_depth.y0;
+    out->rect[2] = s_depth.x0 + static_cast<float>(s_depth.w) * s_depth.cell;
+    out->rect[3] = s_depth.y0 + static_cast<float>(s_depth.h) * s_depth.cell;
+    out->seen.assign(static_cast<std::size_t>(s_depth.w * s_depth.h), 0);
+    struct View {
+        double v[3];
+    };
+    struct Seen {
+        float x, y, z;
+    };
+    std::vector<View> view(point_count);
+    for (std::size_t i = 0; i < point_count; ++i)
+        to_view({points[i * 3], points[i * 3 + 1], points[i * 3 + 2]}, view[i].v);
+    const auto seen_of = [](const double* v) {
+        float x, y;
+        view_to_screen(v, &x, &y);
+        return Seen{(x - s_depth.x0) / s_depth.cell, (y - s_depth.y0) / s_depth.cell, static_cast<float>(v[2])};
+    };
+    const float w = static_cast<float>(s_depth.w), h = static_cast<float>(s_depth.h);
+    const auto fill = [&](const Seen& a, const Seen& b, const Seen& c) {
+        const float lo_x = std::min({a.x, b.x, c.x}), hi_x = std::max({a.x, b.x, c.x});
+        const float lo_y = std::min({a.y, b.y, c.y}), hi_y = std::max({a.y, b.y, c.y});
+        if (hi_x < 0.0f || hi_y < 0.0f || lo_x >= w || lo_y >= h) return;
+        const float area = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+        if (std::abs(area) < 1e-6f) return;
+        const int x_from = std::max(0, static_cast<int>(std::floor(lo_x)));
+        const int x_to = std::min(s_depth.w - 1, static_cast<int>(hi_x));
+        const int y_from = std::max(0, static_cast<int>(std::floor(lo_y)));
+        const int y_to = std::min(s_depth.h - 1, static_cast<int>(hi_y));
+        for (int y = y_from; y <= y_to; ++y)
+            for (int x = x_from; x <= x_to; ++x) {
+                // The same middles and the same sums as depth_add: a triangle that is in the picture itself meets
+                // its own depth there, and the small allowance keeps it from hiding itself.
+                const float px = static_cast<float>(x) + 0.5f, py = static_cast<float>(y) + 0.5f;
+                const float wa = ((b.x - px) * (c.y - py) - (b.y - py) * (c.x - px)) / area;
+                const float wb = ((c.x - px) * (a.y - py) - (c.y - py) * (a.x - px)) / area;
+                const float wc = 1.0f - wa - wb;
+                if (wa < 0.0f || wb < 0.0f || wc < 0.0f) continue;
+                const float z = wa * a.z + wb * b.z + wc * c.z;
+                const std::size_t at = static_cast<std::size_t>(y * s_depth.w + x);
+                if (z <= s_depth.far[at] + 0.02f + 0.004f * z) out->seen[at] = 255;
+            }
+    };
+    for (std::size_t t = 0; t < triangle_count; ++t) {
+        const int index[3] = {triangles[t * 3], triangles[t * 3 + 1], triangles[t * 3 + 2]};
+        if (index[0] < 0 || index[1] < 0 || index[2] < 0 || static_cast<std::size_t>(index[0]) >= point_count ||
+            static_cast<std::size_t>(index[1]) >= point_count || static_cast<std::size_t>(index[2]) >= point_count)
+            continue;
+        // Cut at the near plane: a floor that passes under the eye keeps the part before it.
+        View cut[4];
+        int count = 0;
+        for (int i = 0; i < 3; ++i) {
+            const View& from = view[static_cast<std::size_t>(index[i])];
+            const View& to = view[static_cast<std::size_t>(index[(i + 1) % 3])];
+            const bool from_in = from.v[2] >= kNearView, to_in = to.v[2] >= kNearView;
+            if (from_in) cut[count++] = from;
+            if (from_in != to_in) {
+                const double k = (kNearView - from.v[2]) / (to.v[2] - from.v[2]);
+                View& made = cut[count++];
+                for (int a = 0; a < 3; ++a) made.v[a] = from.v[a] + (to.v[a] - from.v[a]) * k;
+            }
+        }
+        if (count < 3) continue;
+        const Seen first = seen_of(cut[0].v);
+        for (int i = 1; i + 1 < count; ++i) fill(first, seen_of(cut[i].v), seen_of(cut[i + 1].v));
+    }
+    return true;
+}
+
+void set_depth_mode(int mode) { s_depth.mode = mode; }
+
+bool point_hidden(const Vec3& p) {
+    if (!s_view.valid || !s_depth.filled) return false;
+    double v[3];
+    to_view(p, v);
+    return v[2] >= kNearView && depth_hides(v);
+}
+
 void Draw3D::line(const Vec3& a, const Vec3& b, const Color& color, float width) {
     if (!s_view.valid) return;
     double va[3], vb[3];
@@ -631,8 +958,38 @@ void Draw3D::line(const Vec3& a, const Vec3& b, const Color& color, float width)
     float x0, y0, x1, y1;
     view_to_screen(va, &x0, &y0);
     view_to_screen(vb, &x1, &y1);
-    ImGui::GetBackgroundDrawList()->AddLine(ImVec2(x0, y0), ImVec2(x1, y1), im_color(color),
-                                            width * std::max(1.0f, host().ui_scale));
+    ImDrawList* list = ImGui::GetBackgroundDrawList();
+    const float thick = width * std::max(1.0f, host().ui_scale);
+    if (s_depth.mode == 0 || !s_depth.filled) {
+        add_line(list, ImVec2(x0, y0), ImVec2(x1, y1), im_color(color), thick);
+        return;
+    }
+    // In pieces of a few cells, each drawn or not by what stands before its middle; pieces alike are one line.
+    const float span = std::hypot(x1 - x0, y1 - y0);
+    const int pieces = std::clamp(static_cast<int>(span / (s_depth.cell * 1.5f)), 1, 400);
+    const ImU32 shown = im_color(color), faint = im_color(fainter(color));
+    ImVec2 from(x0, y0), run_from(x0, y0);
+    int run_state = -1;
+    for (int i = 0; i < pieces; ++i) {
+        const double t0 = static_cast<double>(i) / pieces, t1 = static_cast<double>(i + 1) / pieces;
+        const double tm = (t0 + t1) * 0.5;
+        double mid[3], end[3];
+        for (int k = 0; k < 3; ++k) {
+            mid[k] = va[k] + (vb[k] - va[k]) * tm;
+            end[k] = va[k] + (vb[k] - va[k]) * t1;
+        }
+        float ex, ey;
+        view_to_screen(end, &ex, &ey);
+        const int state = depth_hides(mid) ? 1 : 0;
+        if (state != run_state && run_state >= 0) {
+            if (run_state == 0 || s_depth.mode == 2)
+                add_line(list, run_from, from, run_state == 0 ? shown : faint, thick);
+            run_from = from;
+        }
+        run_state = state;
+        from = ImVec2(ex, ey);
+    }
+    if (run_state == 0 || s_depth.mode == 2) add_line(list, run_from, from, run_state == 0 ? shown : faint, thick);
 }
 
 void Draw3D::box(const Vec3& lo, const Vec3& hi, const Color& color, float width) {
@@ -667,8 +1024,14 @@ void Draw3D::ring(const Vec3& centre, const Vec3& u, const Vec3& v, double radiu
 void Draw3D::knob(const Vec3& p, float pixels, const Color& color) {
     float x, y;
     if (!project(p, &x, &y)) return;
+    const bool hidden = s_depth.mode != 0 && point_hidden(p);
+    if (hidden && s_depth.mode == 1) return;
     ImDrawList* dl = ImGui::GetBackgroundDrawList();
     const float r = pixels * std::max(1.0f, host().ui_scale);
+    if (hidden) {
+        dl->AddCircleFilled(ImVec2(x, y), r, im_color(fainter(color)), 16);
+        return;
+    }
     dl->AddCircleFilled(ImVec2(x, y), r, im_color(color), 16);
     dl->AddCircle(ImVec2(x, y), r, IM_COL32(0, 0, 0, 220), 16, 1.5f);
 }
@@ -682,6 +1045,7 @@ void Draw3D::cross(const Vec3& p, double size, const Color& color, float width) 
 void Draw3D::label(const Vec3& p, const std::string& text, const Color& color) {
     float x, y;
     if (!project(p, &x, &y)) return;
+    if (s_depth.mode == 1 && point_hidden(p)) return;
     ImDrawList* dl = ImGui::GetBackgroundDrawList();
     const ImVec2 size = ImGui::CalcTextSize(text.c_str());
     dl->AddRectFilled(ImVec2(x - 2, y - 2), ImVec2(x + size.x + 2, y + size.y + 2), IM_COL32(0, 0, 0, 150), 2.0f);
@@ -815,6 +1179,7 @@ void draw_menu_bar() {
         if (ImGui::MenuItem("Leave editor", "F2")) defer([] { leave_editor(); });
         if (ImGui::MenuItem("Screenshot with UI")) request_shot("editor_shot.png", true);
         if (ImGui::MenuItem("Screenshot without UI")) request_shot("editor_shot.png", false);
+        if (h.editor_menu) h.editor_menu();
         ImGui::EndMenu();
     }
     if (ImGui::BeginMenu("Panels")) {
@@ -826,6 +1191,8 @@ void draw_menu_bar() {
             for (PanelEntry& e : h.panels)
                 if (e.panel.menu == m) ImGui::MenuItem(e.panel.title.c_str(), nullptr, &e.open);
         }
+        ImGui::Separator();
+        if (ImGui::MenuItem("Reset layout")) h.dock_build = true;
         ImGui::EndMenu();
     }
     if (ImGui::BeginMenu("Overlays")) {
@@ -848,7 +1215,7 @@ void draw_menu_bar() {
     }
     if (ImGui::ArrowButton("##next_map", ImGuiDir_Right)) warp_to_map(gs::map_name(neighbour_map(here, 1)));
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("next map (PageDown)");
-    if (!ImGui::GetIO().WantTextInput && !ImGui::GetIO().KeyShift) {
+    if (!ImGui::GetIO().WantTextInput && !ImGui::GetIO().KeyShift && !list_has_keys()) {
         if (ImGui::IsKeyPressed(ImGuiKey_PageUp, false)) warp_to_map(gs::map_name(neighbour_map(here, -1)));
         if (ImGui::IsKeyPressed(ImGuiKey_PageDown, false)) warp_to_map(gs::map_name(neighbour_map(here, 1)));
     }
@@ -882,7 +1249,7 @@ void draw_menu_bar() {
         }
         if (ImGui::ArrowButton("##next_room", ImGuiDir_Right)) step(1);
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("next room (Shift+PageDown)");
-        if (!ImGui::GetIO().WantTextInput && ImGui::GetIO().KeyShift) {
+        if (!ImGui::GetIO().WantTextInput && ImGui::GetIO().KeyShift && !list_has_keys()) {
             if (ImGui::IsKeyPressed(ImGuiKey_PageUp, false)) step(-1);
             if (ImGui::IsKeyPressed(ImGuiKey_PageDown, false)) step(1);
         }
@@ -902,9 +1269,73 @@ void draw_menu_bar() {
     }
     ImGui::Separator();
     const Vec3 cam = camera_position();
-    ImGui::TextDisabled("  camera %.2f %.2f %.2f m   |   RMB look, WASD/QE fly, Shift fast, LMB pick", cam.x, cam.y,
-                        cam.z);
+    ImGui::TextDisabled(
+        "  camera %.2f %.2f %.2f m   |   hold RMB: look, W A S D fly, Q down, E up; wheel: speed; LMB pick", cam.x,
+        cam.y, cam.z);
     ImGui::EndMainMenuBar();
+}
+
+// The camera draws into the free middle: its projection centre goes to the middle of that rectangle and the picture
+// is scaled so what the whole picture showed fits it.
+void apply_free_area() {
+    Host& h = host();
+    const float* f = h.free_area;
+    const bool fit = h.fit_view && tool_mode_active() && s_view.valid && f[2] > 32.0f && f[3] > 32.0f;
+    if (!fit) {
+        sh::devtools::set_free_camera_window(0, 0, 1.0f);
+        return;
+    }
+    const auto& p = s_view.picture;
+    const double units_x = (s_view.rect[1] - s_view.rect[0]) / p.w, units_y = (s_view.rect[3] - s_view.rect[2]) / p.h;
+    const double dx = (f[0] + f[2] * 0.5 - (p.x + p.w * 0.5)) * units_x;
+    const double dy = (f[1] + f[3] * 0.5 - (p.y + p.h * 0.5)) * units_y;
+    // By the height, as a window of that size would: a narrower one shows less to the sides.
+    const float scale = f[3] / p.h;
+    sh::devtools::set_free_camera_window(static_cast<int>(std::lround(dx)), static_cast<int>(std::lround(dy)),
+                                         std::clamp(scale, 0.2f, 1.0f));
+}
+
+// The dock area over the whole picture below the menu bar: its middle is empty and lets the view and the pointer
+// through; panels dragged to an edge dock there, several at one edge are tabs.
+void draw_dock_space() {
+    Host& h = host();
+    const ImGuiID dock = ImGui::GetID("sh.tools.dock");
+    const ImGuiDockNodeFlags flags =
+        ImGuiDockNodeFlags_PassthruCentralNode | ImGuiDockNodeFlags_NoDockingOverCentralNode;
+    if (h.dock_build) {
+        h.dock_build = false;
+        const ImGuiViewport* view = ImGui::GetMainViewport();
+        ImGui::DockBuilderRemoveNode(dock);
+        ImGui::DockBuilderAddNode(dock, flags | ImGuiDockNodeFlags_DockSpace);
+        ImGui::DockBuilderSetNodeSize(dock, view->WorkSize);
+        ImGuiID centre = dock;
+        const auto side = [&](const std::vector<std::string>& ids, ImGuiDir dir, float share) {
+            if (ids.empty()) return;
+            const ImGuiID node = ImGui::DockBuilderSplitNode(centre, dir, share, nullptr, &centre);
+            for (const std::string& id : ids)
+                for (const PanelEntry& e : h.panels)
+                    if (e.panel.id == id) ImGui::DockBuilderDockWindow(e.panel.title.c_str(), node);
+        };
+        side(h.dock_left, ImGuiDir_Left, 0.21f);
+        side(h.dock_right, ImGuiDir_Right, 0.30f);
+        side(h.dock_bottom, ImGuiDir_Down, 0.25f);
+        ImGui::DockBuilderFinish(dock);
+        h.dock_focus_frames = 4;
+    }
+    ImGui::DockSpaceOverViewport(dock, ImGui::GetMainViewport(), flags);
+    if (const ImGuiDockNode* middle = ImGui::DockBuilderGetCentralNode(dock)) {
+        h.free_area[0] = middle->Pos.x;
+        h.free_area[1] = middle->Pos.y;
+        h.free_area[2] = middle->Size.x;
+        h.free_area[3] = middle->Size.y;
+    }
+    apply_free_area();
+    if (h.dock_focus_frames > 0 && --h.dock_focus_frames == 0) {
+        // The first tab of each side is the one in front.
+        for (const std::vector<std::string>* ids : {&h.dock_left, &h.dock_right, &h.dock_bottom})
+            for (PanelEntry& e : h.panels)
+                if (!ids->empty() && e.panel.id == ids->front() && e.open) e.front_frames = 1;
+    }
 }
 
 void draw_ui() {
@@ -915,11 +1346,12 @@ void draw_ui() {
     Draw3D d3;
     for (OverlayEntry& e : h.overlays)
         if (e.overlay.enabled && e.overlay.draw) e.overlay.draw(d3);
-    if (h.pick.hit) {
+    if (h.pick.hit && h.pick_marker) {
         d3.cross(h.pick.point, 0.25, {1.f, 0.85f, 0.1f, 1.f}, 2.0f);
     }
 
     draw_menu_bar();
+    draw_dock_space();
     // First placement: side by side under the menu bar, a new row when the target is full.
     const float s = h.ui_scale;
     const float width = 360 * s, gap = 8 * s, top = ImGui::GetFrameHeight() + gap;
@@ -933,6 +1365,11 @@ void draw_ui() {
         ImGui::SetNextWindowSize(ImVec2(width, 0), ImGuiCond_FirstUseEver);
         const ImGuiWindowFlags flags = e.panel.auto_size ? ImGuiWindowFlags_AlwaysAutoResize : 0;
         if (ImGui::Begin(e.panel.title.c_str(), &e.open, flags)) e.panel.draw();
+        if (e.front_frames > 0 && --e.front_frames == 0) {
+            ImGuiWindow* window = ImGui::GetCurrentWindow();
+            // The focused window of a dock is the tab it shows.
+            ImGui::FocusWindow(window);
+        }
         ImGui::End();
     }
 
@@ -967,10 +1404,21 @@ void draw_hook() {
     // The overlay target, not the window: at render_scale above 1 or on a dense display it is the bigger one.
     io.DisplaySize = ImVec2(static_cast<float>(frame.target_w), static_cast<float>(frame.target_h));
     io.DisplayFramebufferScale = ImVec2(1.0f, 1.0f);
+    if (!h.key_steps.empty()) {
+        const Host::KeyStep step = h.key_steps.front();
+        h.key_steps.pop_front();
+        io.AddKeyEvent(ImGuiMod_Ctrl, step.down && step.ctrl);
+        io.AddKeyEvent(ImGuiMod_Shift, step.down && step.shift);
+        io.AddKeyEvent(static_cast<ImGuiKey>(step.key), step.down);
+    }
     if (!h.mouse_steps.empty()) {
         const Host::MouseStep step = h.mouse_steps.front();
         h.mouse_steps.pop_front();
         h.mouse_scripted = true;
+        if (step.mods >= 0) {
+            io.AddKeyEvent(ImGuiMod_Ctrl, (step.mods & 1) != 0);
+            io.AddKeyEvent(ImGuiMod_Shift, (step.mods & 2) != 0);
+        }
         if (step.world) {
             // On the view of the frame before: the camera stands still while a scripted pointer works.
             float x = 0, y = 0;
@@ -1000,7 +1448,9 @@ void draw_hook() {
     ImGui::NewFrame();
     draw_ui();
     ImGui::Render();
-    mode.keyboard_captured = io.WantCaptureKeyboard || io.WantTextInput;
+    // While the view is being looked around the keys fly, whichever panel was clicked last; a text field keeps them.
+    mode.keyboard_captured =
+        io.WantTextInput || (io.WantCaptureKeyboard && !mode.mouse_look && mode.scripted_frames <= 0);
     mode.wheel_captured = io.WantCaptureMouse;
     if (h.hide_ui_this_frame) return;  // a shot without the UI: built, not drawn
     submit_draw_data(ImGui::GetDrawData());
@@ -1031,6 +1481,14 @@ void update_hook() {
         }
     }
 
+    // --mapeditor: the editor opens as soon as the start's map is in play, before any of its events.
+    if (sh::devtools::MapEditorStart& start = sh::devtools::map_editor_start(); start.pending) {
+        start.pending = false;
+        s_reenter = true;
+        s_reenter_frames = 0;
+        s_play_frames = 0;
+    }
+
     // A map load, a menu or a death takes the game where the editor cannot hold it: the editor steps aside.
     if (mode.active && !can_hold_game()) leave_editor();
 
@@ -1048,7 +1506,7 @@ void update_hook() {
         }
     }
 
-    mode.hold_events = mode.active || s_reenter;
+    mode.hold_events = mode.active || s_reenter || s_hold_play;
     room_stop_tick();
     if (mode.run_frames > 0) --mode.run_frames;
     if (mode.active) apply_viewer();
@@ -1056,6 +1514,7 @@ void update_hook() {
     std::vector<std::function<void()>> work;
     work.swap(h.deferred);
     for (auto& fn : work) fn();
+    for (void (*fn)() : frame_updates()) fn();
 
     if (h.turn_frames > 0) {
         --h.turn_frames;
@@ -1243,21 +1702,36 @@ void register_commands() {
     mouse.details = "move <fx> <fy> | click <fx> <fy> | drag <fx0> <fy0> <fx1> <fy1> [frames] | down | up | "
                     "clickw <x> <y> <z> | dragw <x0> <y0> <z0> <x1> <y1> <z1> [frames] | off. A drag presses at the "
                     "first place, moves evenly and lets go at the second. docs/modding/tools.md.";
-    mouse.args = {ArgSpec{"action", ArgType::Enum, false, "what to do",
-                          {"move", "down", "up", "click", "drag", "clickw", "dragw", "off"}, {}},
-                  ArgSpec{"a", ArgType::Float, true, "", {}, {}}, ArgSpec{"b", ArgType::Float, true, "", {}, {}},
-                  ArgSpec{"c", ArgType::Float, true, "", {}, {}}, ArgSpec{"d", ArgType::Float, true, "", {}, {}},
-                  ArgSpec{"e", ArgType::Float, true, "", {}, {}}, ArgSpec{"f", ArgType::Float, true, "", {}, {}},
+    mouse.args = {ArgSpec{"action",
+                          ArgType::Enum,
+                          false,
+                          "what to do",
+                          {"move", "down", "up", "click", "drag", "clickw", "dragw", "off", "shift+click", "ctrl+click",
+                           "ctrl+shift+click", "shift+drag", "shift+dragw", "ctrl+drag", "ctrl+dragw"},
+                          {}},
+                  ArgSpec{"a", ArgType::Float, true, "", {}, {}},
+                  ArgSpec{"b", ArgType::Float, true, "", {}, {}},
+                  ArgSpec{"c", ArgType::Float, true, "", {}, {}},
+                  ArgSpec{"d", ArgType::Float, true, "", {}, {}},
+                  ArgSpec{"e", ArgType::Float, true, "", {}, {}},
+                  ArgSpec{"f", ArgType::Float, true, "", {}, {}},
                   ArgSpec{"frames", ArgType::Float, true, "frames a drag takes (default 12)", {}, {}}};
     mouse.run = [](sh::console::Context&, const sh::console::Args& args) -> Result<void> {
         Host& h = host();
-        const std::string& action = args.str(0);
+        std::string action = args.str(0);
+        // "shift+click", "ctrl+click": the click with the key held, as a row of a list is clicked.
+        int mods = -1;
+        for (bool again = true; again;) {
+            again = false;
+            if (action.starts_with("ctrl+")) mods = std::max(mods, 0) | 1, action.erase(0, 5), again = true;
+            if (action.starts_with("shift+")) mods = std::max(mods, 0) | 2, action.erase(0, 6), again = true;
+        }
         auto n = [&args](int i) { return args.number(static_cast<std::size_t>(i), 0.0); };
         const bool world = action == "clickw" || action == "dragw";
         const int coords = world ? 3 : 2;
         const Vec3 a = world ? Vec3{n(1), n(2), n(3)} : Vec3{n(1), n(2), 0.0};
-        auto push = [&h, world](const Vec3& at, bool down, int frames) {
-            for (int i = 0; i < frames; ++i) h.mouse_steps.push_back({world, at, down});
+        auto push = [&h, world, mods](const Vec3& at, bool down, int frames) {
+            for (int i = 0; i < frames; ++i) h.mouse_steps.push_back({world, at, down, mods});
         };
         if (action == "off") {
             h.mouse_steps.clear();
@@ -1279,6 +1753,8 @@ void register_commands() {
             push(a, false, 2);
             push(a, true, 2);
             push(a, false, 2);
+            // The keys are let go with the click.
+            if (mods > 0) h.mouse_steps.push_back({world, a, false, 0});
         } else {
             const Vec3 b = world ? Vec3{n(4), n(5), n(6)} : Vec3{n(3), n(4), 0.0};
             const double asked = n(1 + coords * 2);
@@ -1291,6 +1767,7 @@ void register_commands() {
             }
             push(b, true, 2);
             push(b, false, 2);
+            if (mods > 0) h.mouse_steps.push_back({world, b, false, 0});
         }
         return Result<void>::ok();
     };
@@ -1310,6 +1787,79 @@ void register_commands() {
         return Result<void>::ok();
     };
     (void)r.add(std::move(cam));
+
+    sh::console::CommandSpec key;
+    key.name = "editorkey";
+    key.group = "debug";
+    key.help = "a key press in the editor for scripted runs: a letter, a digit, tab, delete, escape or enter, with "
+               "ctrl+ and shift+ before it (editorkey ctrl+c)";
+    key.args = {ArgSpec{"key", ArgType::String, false, "tab, ctrl+c, shift+a, 7 ...", {}, {}}};
+    key.run = [](sh::console::Context& ctx, const sh::console::Args& args) -> Result<void> {
+        std::string name = args.str(0);
+        Host::KeyStep step;
+        step.down = true;
+        for (bool again = true; again;) {
+            again = false;
+            if (name.starts_with("ctrl+")) step.ctrl = again = true, name.erase(0, 5);
+            if (name.starts_with("shift+")) step.shift = again = true, name.erase(0, 6);
+        }
+        if (name.size() == 1 && name[0] >= 'a' && name[0] <= 'z') step.key = ImGuiKey_A + (name[0] - 'a');
+        if (name.size() == 1 && name[0] >= '0' && name[0] <= '9') step.key = ImGuiKey_0 + (name[0] - '0');
+        if (name == "tab") step.key = ImGuiKey_Tab;
+        if (name == "delete") step.key = ImGuiKey_Delete;
+        if (name == "escape") step.key = ImGuiKey_Escape;
+        if (name == "enter") step.key = ImGuiKey_Enter;
+        if (name == "left") step.key = ImGuiKey_LeftArrow;
+        if (name == "right") step.key = ImGuiKey_RightArrow;
+        if (name == "up") step.key = ImGuiKey_UpArrow;
+        if (name == "down") step.key = ImGuiKey_DownArrow;
+        if (name == "pageup") step.key = ImGuiKey_PageUp;
+        if (name == "pagedown") step.key = ImGuiKey_PageDown;
+        if (name == "home") step.key = ImGuiKey_Home;
+        if (name == "end") step.key = ImGuiKey_End;
+        if (step.key == 0) {
+            ctx.out.error("editorkey: unknown key " + args.str(0));
+            return Result<void>::ok();
+        }
+        host().key_steps.push_back(step);
+        step.down = false;
+        host().key_steps.push_back(step);
+        return Result<void>::ok();
+    };
+    (void)r.add(std::move(key));
+
+    sh::console::CommandSpec fly;
+    fly.name = "editorfly";
+    fly.group = "debug";
+    fly.help = "holds flight keys in the editor for scripted runs: look (the right button), w a s d q e, ctrl, shift, "
+               "joined by + (editorfly look+w 30)";
+    fly.args = {ArgSpec{"keys", ArgType::String, false, "look+w, look+shift, ctrl+w ...", {}, {}},
+                ArgSpec{"frames", ArgType::Float, true, "frames they are held (default 30)", {}, {}}};
+    fly.run = [](sh::console::Context& ctx, const sh::console::Args& args) -> Result<void> {
+        using sh::devtools::ToolMode;
+        static const std::pair<const char*, unsigned> kNames[] = {
+            {"w", ToolMode::kScriptW},       {"a", ToolMode::kScriptA},         {"s", ToolMode::kScriptS},
+            {"d", ToolMode::kScriptD},       {"q", ToolMode::kScriptQ},         {"e", ToolMode::kScriptE},
+            {"ctrl", ToolMode::kScriptCtrl}, {"shift", ToolMode::kScriptShift}, {"look", ToolMode::kScriptLook}};
+        unsigned bits = 0;
+        std::string rest = args.str(0);
+        while (!rest.empty()) {
+            const std::size_t plus = rest.find('+');
+            const std::string name = rest.substr(0, plus);
+            rest = plus == std::string::npos ? std::string() : rest.substr(plus + 1);
+            bool known = false;
+            for (const auto& [text, bit] : kNames)
+                if (name == text) bits |= bit, known = true;
+            if (!known) {
+                ctx.out.error("editorfly: unknown key " + name);
+                return Result<void>::ok();
+            }
+        }
+        sh::devtools::tool_mode().scripted_keys = bits;
+        sh::devtools::tool_mode().scripted_frames = static_cast<int>(args.number(1, 30.0));
+        return Result<void>::ok();
+    };
+    (void)r.add(std::move(fly));
 
     sh::console::CommandSpec story;
     story.name = "editorstory";

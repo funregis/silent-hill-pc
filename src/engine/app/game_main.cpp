@@ -10,6 +10,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <sstream>
 #include <iterator>
 #include <optional>
 #include <string>
@@ -25,6 +26,7 @@
 #include "audio/bridge/sound_bridge.h"
 #include "audio/voice/voice_line_player.h"
 #include "engine/app/command_line.h"
+#include "engine/devtools/map_editor_start.h"
 #include "engine/app/command_script.h"
 #include "engine/app/control_scheme.h"
 #include "engine/app/dialog.h"
@@ -60,6 +62,7 @@
 #include "engine/mods/data_merge.h"
 #include "engine/mods/mods_admin.h"
 #include "engine/mods/registry.h"
+#include "formats/common/json.h"
 #include "engine/platform/disc.h"
 #include "engine/platform/host_api.h"
 #include "engine/platform/window.h"
@@ -817,6 +820,44 @@ void load_game_tables(const char* gamedata) {
     Difficulty_GamedataInit(gamedata, mods_dir());
 }
 
+
+// --list-mods: what the map editor's mod list shows, for choosing the mod to pass as --mod.
+void print_mods(const std::string& map) {
+    const std::vector<sh::mods::ResolvedMod>& mods = sh::mods::registry().plan().mods;
+    std::printf("%zu mod%s found\n", mods.size(), mods.size() == 1 ? "" : "s");
+    for (const sh::mods::ResolvedMod& m : mods) {
+        const sh::mods::Manifest& manifest = m.candidate.manifest;
+        std::error_code ec;
+        const bool has_map = !map.empty() && std::filesystem::is_directory(m.candidate.root / "maps" / map, ec);
+        std::string stories;
+        for (const sh::mods::StoryDecl& story : manifest.stories)
+            stories += (stories.empty() ? "" : ", ") + story.id;
+        std::printf("  %s  \"%s\"  %s\n      %s; stories: %s%s%s\n", manifest.id.c_str(), manifest.name.c_str(),
+                    m.candidate.root.string().c_str(), m.state == sh::mods::ModState::Active ? "on" : "off",
+                    stories.empty() ? "none" : stories.c_str(),
+                    map.empty() ? "" : (has_map ? "; has data for " : "; no data for "), map.c_str());
+    }
+    std::fflush(stdout);
+}
+
+// --mapeditor with neither a mod nor a map named: the mod and the map of the editor's last run, as its settings
+// beside the game kept them (map_editor.json).
+void last_editor_run(sh::devtools::MapEditorStart& editor) {
+    std::ifstream in(std::filesystem::path(PcPaths_ExeDir()) / "map_editor.json", std::ios::binary);
+    std::stringstream text;
+    text << in.rdbuf();
+    const sh::Result<sh::json::Value> parsed = sh::json::parse(text.str());
+    if (!parsed || !parsed.value().is_object()) return;
+    const auto word = [&parsed](const char* key) {
+        const sh::json::Value* v = parsed.value().find(key);
+        return v != nullptr && v->is_string() ? v->string() : std::string();
+    };
+    std::error_code ec;
+    if (const std::string root = word("last_mod_root"); !root.empty() && std::filesystem::is_directory(root, ec))
+        editor.mod = root;
+    editor.map = word("last_map");
+}
+
 }  // namespace
 
 int main(int argc, char* argv[]) {
@@ -883,7 +924,21 @@ int main(int argc, char* argv[]) {
     }
 
     merge_mods_into_manifest();
-    choose_start_map(args.skip_to_game);
+    // The map editor: straight into its map, the title and the story's opening skipped. The map named is the one
+    // opened, so the swap --skip-title makes from the new game's map to the start map is not made for it.
+    sh::devtools::MapEditorStart& editor = sh::devtools::map_editor_start();
+    editor.requested = editor.pending = args.map_editor;
+    editor.mod = args.mod.value_or(std::string());
+    editor.map = args.map.value_or(std::string());
+    editor.story = args.story.value_or(std::string());
+    if (args.map_editor && !args.mod && !args.map) last_editor_run(editor);
+    editor.automation = args.map_editor && args.map_editor_mcp.has_value();
+    editor.automation_port = args.map_editor_mcp.value_or(editor.automation_port);
+    choose_start_map(args.skip_to_game || (args.map_editor && editor.map.empty()));
+    if (args.map_editor && !editor.map.empty()) {
+        set_text(sh::config::settings().mapName, editor.map.c_str());
+        sh::config::settings().skipIntros = 2;
+    }
 
     std::string gamedata_dir;
     if (const std::optional<int> exit_code = first_run(args, config, gamedata_dir)) {
@@ -892,6 +947,10 @@ int main(int argc, char* argv[]) {
     sh::app::set_game_data_dir(gamedata_dir);
     const char* const gamedata = ShGameData_Path();
     ShVfs_InitGame(gamedata, PcPaths_ExeDir(), config.c_str());
+    if (args.list_mods) {
+        print_mods(editor.map);
+        return 0;
+    }
     sh::app::apply_texture_upscale(sh::config::settings().textureUpscale);
 
     connect_shader_overrides();

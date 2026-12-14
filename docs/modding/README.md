@@ -15,6 +15,7 @@ A mod is a folder with a `mod.json` and files laid out like the game's own `game
 | [Lua API reference](lua-api.md) | every function of the `sh` table |
 | [Tools](tools.md) | the built-in editor (F2), its panels, the placement editor (move, turn and resize what is placed on a map and copy the corrected line), the Lua editor, console commands for modders |
 | [Making a mod in the editor](editor.md) | the Mod panel: a new mod, triggers, spawns and pickups placed on a map, scripts, saving and reloading |
+| [The map editor](map-editor.md) | `--mapeditor`: place models of any map on a map, lay collision floors and walls, copy pieces of the game's maps into a mod, save with backups; the automation server for AI assistants (MCP) |
 | [Replacing a character model](rig-transfer.md) | the `rig_transfer` tool: your own model on a skeleton of the game |
 | [Translating the game](translation.md) | adding a language or changing a translation |
 | [Engine version policy](versioning.md) | what the engine's version number promises a mod |

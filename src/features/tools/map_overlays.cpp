@@ -59,11 +59,13 @@ namespace gs = sh::game_state;
 namespace dt = sh::devtools;
 namespace cam = sh::camera;
 
-enum class Kind : std::uint8_t { Event, Door, Spawn, Object, Camera, Collision, Room, Live, Count };
+enum class Kind : std::uint8_t { Event, Door, Spawn, Object, Camera, Collision, Room, Live, Point, Count };
 
-constexpr const char* kKindNames[] = {"event", "door", "spawn", "object", "camera", "collision", "room", "live"};
+constexpr const char* kKindNames[] = {"event",     "door", "spawn", "object", "camera",
+                                       "collision", "room", "live",  "point"};
 constexpr const char* kOverlayIds[] = {"map.events", "map.doors", "map.spawns", "map.objects",
-                                       "map.cameras", "map.collision", "map.rooms", "map.live"};
+                                       "map.cameras", "map.collision", "map.rooms", "map.live",
+                                       "map.points"};
 constexpr double kPi = std::numbers::pi;
 constexpr double kFacingReach = 0.8;  // FacingPoint reach outside first person (event_triggers.h)
 constexpr double kOrientedBoxDepth = 4.0;
@@ -179,6 +181,8 @@ struct LiveThing {
     Vec3 pos;
     double radius = 0;
     int type = 0;  // 0 pickup, 1 mark, 2 character
+    std::string origin;  // "scripts/main.lua:120 < main.lua:88": the script call that made it, when known
+    std::string id;      // a mark's id
 };
 std::vector<LiveThing> s_live;
 Settings s_settings;
@@ -536,6 +540,20 @@ std::vector<Marker> collect_markers() {
         t.label = k.label + (k.kind.empty() ? std::string() : " [" + k.kind + "]");
         // The id of a mark already carries its mod's prefix (the script API adds it to a short name).
         t.detail = k.owner.empty() || k.id.rfind(k.owner + ":", 0) == 0 ? k.id : k.owner + ":" + k.id;
+        t.id = t.detail;
+        if (k.origin.known()) {
+            // From the mod's folder on: "<mod>/scripts/main.lua".
+            std::string file = k.origin.file;
+            for (const char* part : {"/scripts/", "/maps/"}) {
+                const std::size_t at = file.rfind(part);
+                if (at == std::string::npos || at == 0) continue;
+                const std::size_t before = file.rfind('/', at - 1);
+                file = file.substr(before == std::string::npos ? 0 : before + 1);
+                break;
+            }
+            t.origin = file + ":" + std::to_string(k.origin.line) +
+                       (k.origin.via.empty() ? std::string() : " < " + k.origin.via);
+        }
         s_live.push_back(std::move(t));
     }
     for (int slot = 1; slot <= gs::kNpcSlots; ++slot) {
@@ -558,6 +576,26 @@ std::vector<Marker> collect_markers() {
         m.pos = s_live[i].pos;
         m.label = s_live[i].label;
         m.search = lower(m.label + " " + s_live[i].detail + " live");
+        out.push_back(std::move(m));
+    }
+    // The map's points: where its events stand and where its doors put the player.
+    for (int i = 0; i < sh::maps::kMapPoints; ++i) {
+        const sh::maps::MapPointRecord& p = rt().points()[i];
+        if (p.x == 0 && p.z == 0) continue;
+        Marker m;
+        m.kind = Kind::Point;
+        m.index = i;
+        m.pos = point_pos(i);
+        m.label = "point " + std::to_string(i);
+        std::string arrivals;
+        for (int e = 0; e < events; ++e) {
+            const sh::maps::MapEventRecord& ev = rt().events()[e];
+            if (is_door(ev) && ev_sys_state(ev) == 5 && ev_param(ev) == i && gs::map_name(ev_map_idx(ev)) != nullptr &&
+                rt().name() == gs::map_name(ev_map_idx(ev)))
+                arrivals += (arrivals.empty() ? " <- door " : ", ") + std::to_string(e);
+        }
+        m.label += arrivals;
+        m.search = lower(m.label + " point");
         out.push_back(std::move(m));
     }
     if (s_rooms.map == rt().name() && s_rooms.size > 0) {
@@ -772,7 +810,8 @@ namespace {
 
 // --- drawing ---
 
-constexpr Color kSelected{1.0f, 1.0f, 1.0f, 1.0f};
+// Not constant: the map editor makes the selected marker pulse (set_map_selection_colour).
+Color kSelected{1.0f, 1.0f, 1.0f, 1.0f};
 
 Color colour_of(const sh::maps::MapEventRecord& e) {
     if (const HandlerInfo* h = handler_of(e)) {
@@ -1063,6 +1102,32 @@ void draw_live(Draw3D& d) {
     });
 }
 
+void draw_points(Draw3D& d) {
+    each_visible(Kind::Point, [&](const Marker& m, double dist) {
+        const sh::maps::MapPointRecord& p = rt().points()[m.index];
+        const bool sel = is_selected(m.kind, m.index);
+        const Color c = sel ? kSelected : Color{0.55f, 0.85f, 1.0f, 0.9f};
+        // The heading byte a door's arrival and a facing event read (256 a turn, 0 faces +Z).
+        const double a = p.param0() * 2.0 * kPi / 256.0;
+        const Vec3 tip{m.pos.x + std::sin(a) * 0.9, m.pos.y, m.pos.z + std::cos(a) * 0.9};
+        d.circle_xz(m.pos, 0.2, c, 12, sel ? 3.0f : 1.5f);
+        d.line(m.pos, tip, c, sel ? 3.0f : 1.5f);
+        d.line(tip, {m.pos.x + std::sin(a + 0.35) * 0.65, m.pos.y, m.pos.z + std::cos(a + 0.35) * 0.65}, c, 1.5f);
+        d.line(tip, {m.pos.x + std::sin(a - 0.35) * 0.65, m.pos.y, m.pos.z + std::cos(a - 0.35) * 0.65}, c, 1.5f);
+        maybe_label(d, m, dist, {m.pos.x, m.pos.y - 0.3, m.pos.z}, c);
+    });
+}
+
+void inspect_point(int i) {
+    const sh::maps::MapPointRecord& p = rt().points()[i];
+    ImGui::Text("x %.4f  z %.4f m", metres(p.x), metres(p.z));
+    ImGui::Text("heading %d/256 (%.1f deg)  second byte %d", p.param0(), p.param0() * 360.0 / 256.0, p.param1());
+    ImGui::Text("paper map %d  weather on entering %d  loading screen %d", p.paper_map(), p.weather_on_enter(),
+                p.loading_screen());
+    ImGui::TextDisabled("%s", data_source("maps/" + rt().name() + "/map.json").c_str());
+    ImGui::TextDisabled("key: points[%d]", i);
+}
+
 // --- selection ---
 
 std::optional<Marker> find_marker(Kind k, int index) {
@@ -1115,6 +1180,7 @@ bool on_pick(const Pick& pick) {
 // --- inspector ---
 
 char s_search[96] = "";
+
 
 void copy_row(const char* id, const char* label, const std::string& text) {
     ImGui::PushID(id);
@@ -1381,6 +1447,29 @@ void inspect_room(int room) {
     copy_row("rn", "room number", std::to_string(room));
 }
 
+void inspect_marker(const Marker& m) {
+    switch (m.kind) {
+        case Kind::Event:
+        case Kind::Door: inspect_event(m.index); break;
+        case Kind::Spawn: inspect_spawn(m.index); break;
+        case Kind::Object: inspect_object(m.index); break;
+        case Kind::Camera: inspect_camera(m.index); break;
+        case Kind::Collision: inspect_collision(m.index); break;
+        case Kind::Room: inspect_room(m.index); break;
+        case Kind::Point: inspect_point(m.index); break;
+        case Kind::Live:
+            if (m.index >= 0 && static_cast<std::size_t>(m.index) < s_live.size()) {
+                const LiveThing& t = s_live[static_cast<std::size_t>(m.index)];
+                ImGui::TextUnformatted(t.label.c_str());
+                ImGui::TextDisabled("%s", t.detail.c_str());
+                ImGui::Text("at %.2f, %.2f, %.2f", t.pos.x, t.pos.y, t.pos.z);
+                if (!t.origin.empty()) ImGui::TextWrapped("made by %s", t.origin.c_str());
+            }
+            break;
+        case Kind::Count: break;
+    }
+}
+
 void draw_inspector() {
     // The host opens panels with a zero height; a list and a field table need room the first time.
     static bool sized = false;
@@ -1453,24 +1542,7 @@ void draw_inspector() {
     if (ImGui::SmallButton("Fly to")) fly_to(m->pos);
     ImGui::SameLine();
     if (ImGui::SmallButton("Deselect")) s_selection.valid = false;
-    switch (m->kind) {
-        case Kind::Event:
-        case Kind::Door: inspect_event(m->index); break;
-        case Kind::Spawn: inspect_spawn(m->index); break;
-        case Kind::Object: inspect_object(m->index); break;
-        case Kind::Camera: inspect_camera(m->index); break;
-        case Kind::Collision: inspect_collision(m->index); break;
-        case Kind::Room: inspect_room(m->index); break;
-        case Kind::Live:
-            if (m->index >= 0 && static_cast<std::size_t>(m->index) < s_live.size()) {
-                const LiveThing& t = s_live[static_cast<std::size_t>(m->index)];
-                ImGui::TextUnformatted(t.label.c_str());
-                ImGui::TextDisabled("%s", t.detail.c_str());
-                ImGui::Text("at %.2f, %.2f, %.2f", t.pos.x, t.pos.y, t.pos.z);
-            }
-            break;
-        case Kind::Count: break;
-    }
+    inspect_marker(*m);
 }
 
 int kind_of(const std::string& name) {
@@ -1540,6 +1612,7 @@ struct Install {
         register_overlay({kOverlayIds[5], "Collision triggers", &draw_collision, false});
         register_overlay({kOverlayIds[6], "Rooms", &draw_rooms, false});
         register_overlay({kOverlayIds[7], "Scripts: pickups, marks, characters", &draw_live, true});
+        register_overlay({kOverlayIds[8], "Map points and door arrivals", &draw_points, false});
         register_selection_handler("map.inspector", 100, &on_pick);
         register_command();
     }
@@ -1548,5 +1621,67 @@ struct Install {
 const Install s_install;
 
 }  // namespace
+
+// --- for the map editor (tools_internal.h) ---
+
+std::vector<MapMarker> map_markers() {
+    std::vector<MapMarker> out;
+    for (const Marker& m : markers()) {
+        MapMarker o;
+        o.kind = kKindNames[static_cast<int>(m.kind)];
+        o.index = m.index;
+        o.pos = m.pos;
+        o.label = m.label;
+        o.area = m.area;
+        o.min_x = m.min_x;
+        o.max_x = m.max_x;
+        o.min_z = m.min_z;
+        o.max_z = m.max_z;
+        if (m.kind == Kind::Live && static_cast<std::size_t>(m.index) < s_live.size()) {
+            const LiveThing& t = s_live[static_cast<std::size_t>(m.index)];
+            o.radius = t.radius;
+            o.origin = t.origin;
+            o.script = t.type == 1;
+            o.id = t.id;
+        }
+        out.push_back(std::move(o));
+    }
+    return out;
+}
+
+bool select_map_marker(const std::string& kind, int index) {
+    const int k = kind_of(kind);
+    if (k < 0) {
+        s_selection.valid = false;
+        return false;
+    }
+    select_marker(static_cast<Kind>(k), index);
+    return true;
+}
+
+bool map_marker_selection(std::string* kind, int* index) {
+    if (!s_selection.valid || s_selection.map != rt().name()) return false;
+    *kind = kKindNames[static_cast<int>(s_selection.kind)];
+    *index = s_selection.index;
+    return true;
+}
+
+void draw_map_marker_details() {
+    if (!s_selection.valid || s_selection.map != rt().name()) return;
+    if (const std::optional<Marker> m = find_marker(s_selection.kind, s_selection.index)) inspect_marker(*m);
+}
+
+void set_map_selection_colour(const Color& colour) { kSelected = colour; }
+
+void map_marker_reach(float* distance, float* label_distance, bool* live) {
+    if (distance != nullptr) s_settings.distance = *distance;
+    if (label_distance != nullptr) s_settings.label_distance = *label_distance;
+    if (live != nullptr) s_settings.live = *live;
+}
+
+const char* map_marker_overlay(const std::string& kind) {
+    const int k = kind_of(kind);
+    return k < 0 ? "" : kOverlayIds[k];
+}
 
 }  // namespace sh::tools

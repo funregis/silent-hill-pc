@@ -32,6 +32,12 @@ struct CommandLine {
     bool setup = false;                        // --setup
     std::optional<std::string> setup_script;   // --setup-script <file>
     std::optional<std::string> import_script;  // --import-script <file>
+    bool map_editor = false;                   // --mapeditor
+    bool list_mods = false;                    // --list-mods: print the mods found and leave
+    std::optional<std::string> map;            // --map <name>
+    std::optional<std::string> mod;            // --mod <id or folder>
+    std::optional<std::string> story;          // --story <id>: the story the map editor holds the map in
+    std::optional<int> map_editor_mcp;         // --mapeditor-mcp[=port]
     std::vector<std::string> unknown;          // words the parser did not take, for one warning at start
 };
 

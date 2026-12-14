@@ -133,7 +133,7 @@ else()
                         "into third_party/SDL3, or (Windows) run tools/win-deps/build.sh")
 endif()
 
-# Dear ImGui v1.92.5 (6d910d5487d1, MIT, third_party/imgui): the UI of the built-in modding tools
+# Dear ImGui v1.92.5-docking (3912b3d9a9c1, MIT, third_party/imgui): the UI of the built-in modding tools
 # (src/features/tools). Only the core and the SDL3 platform backend are built; the draw lists go
 # through the engine's overlay, so it renders on every RHI backend.
 add_library(sh_imgui STATIC
