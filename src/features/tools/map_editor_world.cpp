@@ -482,6 +482,7 @@ std::vector<Setting> interface_settings() {
             {"ceilings", &l.ceilings, nullptr, nullptr},
             {"rooms", &l.rooms, nullptr, nullptr},
             {"weather_zones", &l.weather_zones, nullptr, nullptr},
+            {"models", &l.models, nullptr, nullptr},
             {"cameras", &l.cameras, nullptr, nullptr},
             {"bounds", &l.bounds, nullptr, nullptr},
             {"mesh_wire", &l.mesh_wire, nullptr, nullptr},

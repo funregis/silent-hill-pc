@@ -685,6 +685,37 @@ std::optional<ToolResult> t_collision_from_faces(const json::Value& args) {
     return made_of ? say(made_of.value()) : fail(made_of.error());
 }
 
+std::optional<ToolResult> t_collision_from_model(const json::Value& args) {
+    std::vector<std::string> keys;
+    if (const json::Value* list = args.find("keys"); list != nullptr && list->is_array()) {
+        for (const json::Value& k : list->array())
+            if (k.is_string()) keys.push_back(k.string());
+        select(keys);
+    } else {
+        for (const std::string& key : state().selection)
+            if (const me::Item* it = doc()->find(key); it != nullptr && it->kind == me::Kind::Model)
+                keys.push_back(key);
+    }
+    if (const MeshSession* session = edit_session(); session != nullptr && flag(args, "all_faces", false)) {
+        state().faces.clear();
+        for (int f = 0; f < static_cast<int>(session->history.mesh().faces.size()); ++f) state().faces.insert(f);
+    }
+    sh::devtools::collision_gen::Options& o = collision_options();
+    o.floors = flag(args, "floors", true);
+    o.ramps = flag(args, "ramps", true);
+    o.stairs = flag(args, "stairs", o.stairs);
+    o.walls = flag(args, "walls", true);
+    o.drop_edges = flag(args, "drop_edges", o.drop_edges);
+    o.unreachable = flag(args, "unreachable", o.unreachable);
+    o.tolerance = number(args, "tolerance").value_or(o.tolerance);
+    o.max_slope_degrees = number(args, "max_slope").value_or(o.max_slope_degrees);
+    o.min_area = number(args, "min_area").value_or(o.min_area);
+    o.thin_walls = number(args, "thin_walls").value_or(o.thin_walls);
+    const Result<std::string> made =
+        collision_from_models(keys, o, flag(args, "apply", false), flag(args, "selected_faces", false));
+    return made ? say(made.value()) : fail(made.error());
+}
+
 std::optional<ToolResult> t_save_target(const json::Value& args) {
     State& s = state();
     if (const json::Value* sync = args.find("sync_to"); sync != nullptr && sync->is_string()) {
@@ -849,6 +880,8 @@ std::optional<ToolResult> t_set_view_option(const json::Value& args) {
     }
     take("collision_walls", [&s](bool on) { s.layers.walls = on; });
     take("collision_floors", [&s](bool on) { s.layers.floors = on; });
+    take("models", [&s](bool on) { s.layers.models = on; });
+    take("weather_zones", [&s](bool on) { s.layers.weather_zones = on; });
     take("mesh_lines", [&s](bool on) { s.layers.mesh_wire = on; });
     if (const auto opacity = number(args, "opacity"))
         s.layers.opacity = static_cast<float>(std::clamp(*opacity, 0.1, 1.0));
@@ -1524,7 +1557,7 @@ std::optional<ToolResult> t_set_tool(const json::Value& args) {
         "select",     "move",           "rotate",          "scale",          "extrude", "draw_polygon",
         "cut",        "paint",          "eyedropper",      "add_quad",       "add_box", "add_plane",
         "add_stairs", "add_wall_strip", "collision_floor", "collision_wall", "measure", "uv",
-        "floor_ramp", "meet", "walk_here"};
+        "floor_ramp", "meet", "walk_here", "weld"};
     const std::string name = text(args, "tool");
     for (int i = 0; i < static_cast<int>(Tool::Count); ++i) {
         if (name != kNames[i]) continue;
@@ -1838,6 +1871,14 @@ const std::vector<Entry>& entries() {
              "with a slope through the faces, for stairs). key opens a mesh; faces or all: true choose its faces.",
              R"("what":{"type":"string"},"key":{"type":"string"},"faces":{"type":"array","items":{"type":"integer"}},"all":{"type":"boolean"})",
              "", &t_collision_from_faces, true},
+            {"collision_from_model",
+             "Reads collision off the faces of placed models (keys, or the selected ones): flat faces a walker can "
+             "stand on become floors with outlines, a flight of steps one ramp with \"drop\" sides, what stands "
+             "more than a step high beside a floor a wall line (columns closed lines). apply false (the default) "
+             "only counts and shows them; apply true makes them in one undo step, named <model>_auto_..., in place "
+             "of what the same model gave before; things renamed to <model>_kept_... stay.",
+             R"("keys":{"type":"array","items":{"type":"string"}},"selected_faces":{"type":"boolean","description":"of the faces selected in the open mesh instead of whole models"},"all_faces":{"type":"boolean","description":"selects every face of the open mesh first"},"apply":{"type":"boolean"},"floors":{"type":"boolean"},"ramps":{"type":"boolean"},"stairs":{"type":"boolean","description":"a flight of steps as one ramp"},"walls":{"type":"boolean"},"drop_edges":{"type":"boolean"},"unreachable":{"type":"boolean","description":"keep floors no walk from the largest one reaches"},"tolerance":{"type":"number","description":"metres"},"max_slope":{"type":"number","description":"degrees"},"min_area":{"type":"number"},"thin_walls":{"type":"number","description":"metres: of two wall lines nearer than this the longer stays"})",
+             "", &t_collision_from_model, true},
             {"story",
              "The story the map is held and played in: story (an id, \"main\", or \"\" for the edited mod's "
              "own), "
@@ -1876,7 +1917,7 @@ const std::vector<Entry>& entries() {
              "snap, the layers of the mod's things (collision_walls, collision_floors, mesh_lines, opacity) "
              "and "
              "the player's figure for scale (player_figure, player_figure_at); step in metres.",
-             R"("weather":{"type":"boolean"},"player_figure":{"type":"boolean"},"player_figure_at":{"type":"array","items":{"type":"number"},"description":"[x, y, z]: the figure stands there"},"collision_walls":{"type":"boolean"},"collision_floors":{"type":"boolean"},"mesh_lines":{"type":"boolean"},"opacity":{"type":"number"},"fog":{"type":"boolean"},"darkness":{"type":"boolean"},"flashlight":{"type":"boolean"},"game_collision":{"type":"boolean"},"camera_zones":{"type":"boolean"},"rooms":{"type":"boolean"},"grid":{"type":"boolean"},"saved_view":{"type":"boolean","description":"the map's own objects as the game draws the saved files, in place of the document"},"snap":{"type":"boolean"},"step":{"type":"number"})",
+             R"("weather":{"type":"boolean"},"player_figure":{"type":"boolean"},"player_figure_at":{"type":"array","items":{"type":"number"},"description":"[x, y, z]: the figure stands there"},"collision_walls":{"type":"boolean"},"collision_floors":{"type":"boolean"},"models":{"type":"boolean","description":"the placed models of the mod are drawn and can be clicked"},"weather_zones":{"type":"boolean"},"mesh_lines":{"type":"boolean"},"opacity":{"type":"number"},"fog":{"type":"boolean"},"darkness":{"type":"boolean"},"flashlight":{"type":"boolean"},"game_collision":{"type":"boolean"},"camera_zones":{"type":"boolean"},"rooms":{"type":"boolean"},"grid":{"type":"boolean"},"saved_view":{"type":"boolean","description":"the map's own objects as the game draws the saved files, in place of the document"},"snap":{"type":"boolean"},"step":{"type":"number"})",
              "", &t_set_view_option, false},
             {"screenshot", "A picture of the editor's view as it is now (ui: with the editor's panels).",
              R"("ui":{"type":"boolean"})", "", &t_screenshot, false},

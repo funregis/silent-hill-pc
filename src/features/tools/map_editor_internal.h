@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "engine/devtools/area_instances.h"
+#include "engine/devtools/collision_from_mesh.h"
 #include "engine/devtools/map_edit_doc.h"
 #include "engine/devtools/mcp_server.h"
 #include "engine/devtools/mesh_edit.h"
@@ -71,6 +72,7 @@ enum class Tool : int {
     FloorRamp,
     Meet,
     WalkHere,
+    Weld,
     Count
 };
 // What a click selects: whole things, or parts of the mesh being edited.
@@ -90,6 +92,7 @@ struct Layers {
     bool grid = true, walls = true, floors = true, ceilings = true, rooms = true, cameras = true, bounds = true;
     bool mesh_wire = true, weather = false;
     bool weather_zones = true;  // the mod's weather zones (weather_zones.json)
+    bool models = true;         // the mod's placed models; hidden ones are not drawn, clicked or snapped to
     bool figure = false;  // the player's model stands in the map, to judge sizes by
     float opacity = 0.85f;
     bool pulse = true;              // what is selected fades in and out
@@ -593,6 +596,12 @@ bool knife_floor_click(const me::Vec3& origin, const me::Vec3& dir);
 bool knife_floor_end();
 void draw_knife_floor(Draw3D& d);
 void draw_ramp_rows(const me::Item& floor);
+// Whether the ground just outside the edge a-b of the floor `but` is more than a step (0.5 m) lower, with no floor
+// of the mod level with the edge there: a walker below would be lifted onto the floor. `turn`: +1 when the floor's
+// outline turns the way that gives a positive area in x, z, else -1.
+bool edge_over_lower_ground(const std::string& but, const me::Vec3& a, const me::Vec3& b, double turn);
+// What the two side edges of a new ramp are (the Collision panel's choice): 0 a step, 1 a drop, 2 closed.
+int new_ramp_sides();
 // One floor with a slope through the selected faces of the open mesh (the treads of stairs).
 Result<std::string> ramp_from_faces();
 // Puts the view where a fixed camera of the mod stands, looking where it looks.
@@ -628,6 +637,27 @@ bool collision_knife_click();
 void draw_collision_panel();
 // A number that makes the edits of one drag one step of the undo list.
 int next_gesture();
+// Whether the thing's layer is shown (the Layers panel). What is hidden is not clicked, framed or snapped to in
+// the picture; the Scene list still selects it. `layer_switch`: the tick of its layer, or null for a kind without.
+bool layer_shows(const me::Item& it);
+bool model_drawn(const me::Item& it);
+bool* layer_switch(me::Kind kind);
+
+// Collision from the faces of models (map_editor_colgen.cpp). `apply` false only shows what was found, each piece
+// with a tick; true makes the kinds the options name in one step of the undo list, in place of what the same model
+// gave before ("<model>_auto_..."), next to what was marked as kept ("<model>_kept_..."). `selected_faces`: of the
+// faces selected in the mesh editor instead of whole models.
+Result<std::string> collision_from_models(const std::vector<std::string>& keys,
+                                          const sh::devtools::collision_gen::Options& options, bool apply,
+                                          bool selected_faces = false);
+sh::devtools::collision_gen::Options& collision_options();
+// Opens the Collision panel with the pieces found on the selected models (in the mesh editor: on the selected faces).
+void colgen_open();
+// Draws what was found; true when a click switched a piece.
+bool colgen_overlay(Draw3D& d);
+// The rows of the Collision panel while models are selected, and the mark of a floor or wall made from a model.
+void colgen_rows();
+void colgen_keep_row(const me::Item& it);
 
 // Room areas and weather zones (map_editor_weather.cpp).
 // Opens the window that asks the name and the room number of a new room area round a point.

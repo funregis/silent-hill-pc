@@ -259,7 +259,8 @@ void name_row(const me::Item& it) {
 
 // The four edges of a rectangle as numbers.
 void edge_rows(const me::Item& it) {
-    static constexpr const char* kEdges[] = {"edge at the low x", "edge at the low z", "edge at the high x", "edge at the high z"};
+    static constexpr const char* kEdges[] = {"edge at the low x", "edge at the low z", "edge at the high x",
+                                             "edge at the high z"};
     double v[4] = {it.points[0][0], it.points[0][1], it.points[1][0], it.points[1][1]};
     for (int i = 0; i < 4; ++i) {
         if (!ImGui::DragScalar(kEdges[i], ImGuiDataType_Double, &v[i], static_cast<float>(state().step * 0.2), nullptr,

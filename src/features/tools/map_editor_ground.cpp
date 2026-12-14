@@ -50,7 +50,7 @@ const me::Item* floor_on_ray(const me::Vec3& o, const me::Vec3& d, me::Vec3* at)
     double nearest = 1e30;
     if (doc() == nullptr) return nullptr;
     for (const me::Item& it : doc()->items()) {
-        if (it.kind != me::Kind::Floor || it.points.size() != 2 || !it.outline.empty()) continue;
+        if (it.kind != me::Kind::Floor || it.points.size() != 2 || !it.outline.empty() || !layer_shows(it)) continue;
         const double falls = d[1] - it.slope[0] * d[0] - it.slope[1] * d[2];
         if (std::abs(falls) < 1e-9) continue;
         const double t = (ramp_height(it, o[0], o[2]) - o[1]) / falls;
@@ -476,8 +476,25 @@ Result<std::string> ramp_from_faces() {
     for (const me::Vec3& p : points) under = std::max(under, p[1] - (base + sx * (p[0] - lo[0]) + sz * (p[2] - lo[2])));
     base += under;
     doc()->begin("ramp from faces");
-    const Result<std::string> added = doc()->add_floor({lo[0], lo[2]}, {hi[0], hi[2]}, base);
-    if (added) (void)doc()->set_ramp(added.value(), base, {sx, sz});
+    Result<std::string> added = Result<std::string>::fail("no floor");
+    if (const int sides = new_ramp_sides(); sides != 0) {
+        // With sides of a kind the ramp is a floor of four corners: only such a floor's edges have kinds.
+        const double w = hi[0] - lo[0], depth = hi[2] - lo[2];
+        const std::vector<me::Vec3> corners{{lo[0], base, lo[2]},
+                                            {hi[0], base + sx * w, lo[2]},
+                                            {hi[0], base + sx * w + sz * depth, hi[2]},
+                                            {lo[0], base + sz * depth, hi[2]}};
+        // Its sides are the edges that run up the slope.
+        const bool along_x = std::abs(sx * w) >= std::abs(sz * depth);
+        added = doc()->add_floor_outline(corners);
+        if (added)
+            (void)doc()->set_outline(
+                added.value(), corners,
+                along_x ? std::vector<int>{sides, 0, sides, 0} : std::vector<int>{0, sides, 0, sides});
+    } else {
+        added = doc()->add_floor({lo[0], lo[2]}, {hi[0], hi[2]}, base);
+        if (added) (void)doc()->set_ramp(added.value(), base, {sx, sz});
+    }
     if (added) give_ground_material(added.value());
     doc()->commit();
     if (!added) return R::fail(added.error());

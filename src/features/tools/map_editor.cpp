@@ -446,6 +446,38 @@ void keep_camera_over_reload() {
     s_ui.camera_after_reload = {eye.x, eye.y, eye.z, yaw, pitch};
 }
 
+bool* layer_switch(me::Kind kind) {
+    Layers& l = state().layers;
+    switch (kind) {
+        case me::Kind::Model:
+            return &l.models;
+        case me::Kind::Floor:
+        case me::Kind::Foliage:
+            return &l.floors;
+        case me::Kind::Wall:
+            return &l.walls;
+        case me::Kind::Camera:
+            return &l.cameras;
+        case me::Kind::Room:
+            return &l.rooms;
+        case me::Kind::Weather:
+            return &l.weather_zones;
+        default:
+            return nullptr;
+    }
+}
+
+// A placed model is drawn: its layer is shown, or it is selected (from the Scene list).
+bool model_drawn(const me::Item& it) {
+    const State& s = state();
+    return s.layers.models || std::find(s.selection.begin(), s.selection.end(), it.key) != s.selection.end();
+}
+
+bool layer_shows(const me::Item& it) {
+    const bool* shown = layer_switch(it.kind);
+    return shown == nullptr || *shown;
+}
+
 void set_tool(Tool tool) {
     State& s = state();
     s.tool = tool;
@@ -608,6 +640,7 @@ double ray_segment_wall(const me::Point& a, const me::Point& b, double top, cons
 }
 
 double ray_item(const me::Item& it, const me::Vec3& o, const me::Vec3& d) {
+    if (!layer_shows(it)) return -1.0;
     const auto sphere = [&o, &d](const me::Vec3& c, double r) {
         const double along = dot(sub(c, o), d);
         return along > 0.0 && length(sub(add(o, mul(d, along)), c)) <= r ? along : -1.0;
@@ -703,7 +736,8 @@ void draw_models() {
     const std::set<std::string> in_memory = draw_sessions();
     std::vector<const me::Item*> models;
     for (const me::Item& it : doc()->items())
-        if (it.kind == me::Kind::Model && in_memory.count(it.key) == 0 && room_shows(it.position[0], it.position[2]))
+        if (it.kind == me::Kind::Model && in_memory.count(it.key) == 0 && room_shows(it.position[0], it.position[2]) &&
+            model_drawn(it))
             models.push_back(&it);
     if (models.size() > static_cast<std::size_t>(kDrawnModels)) {
         std::partial_sort(models.begin(), models.begin() + kDrawnModels, models.end(),
@@ -1204,7 +1238,7 @@ void update_depth_picture() {
     };
     if (doc() != nullptr)
         for (const me::Item& it : doc()->items())
-            if (it.kind == me::Kind::Model) take(it.key);
+            if (it.kind == me::Kind::Model && model_drawn(it)) take(it.key);
     for (const Piece& piece : s.pieces)
         if (length(sub(piece.at.position, eye)) <= kDepthReach) take(piece.key);
 }
@@ -1523,7 +1557,7 @@ void select_in_rectangle(ImVec2 a, ImVec2 b, bool add_to) {
     };
     if (doc() != nullptr)
         for (const me::Item& it : doc()->items())
-            if (inside(it.position)) take(it.key);
+            if (inside(it.position) && layer_shows(it)) take(it.key);
     // A rectangle that holds things of the mod means them; over the game's map alone it takes its pieces.
     if (s.pick_game && keys.size() == (add_to ? s.selection.size() : 0)) {
         const me::Vec3 eye = a3(camera_position());
@@ -1571,7 +1605,8 @@ void select_all() {
     if (doc() == nullptr) return;
     std::vector<std::string> keys;
     for (const me::Item& it : doc()->items())
-        if (it.kind != me::Kind::Hidden && room_shows(it.position[0], it.position[2])) keys.push_back(it.key);
+        if (it.kind != me::Kind::Hidden && room_shows(it.position[0], it.position[2]) && layer_shows(it))
+            keys.push_back(it.key);
     select(std::move(keys));
     s.status = std::to_string(s.selection.size()) + " things selected";
 }
@@ -1863,6 +1898,7 @@ void draw_overlay(Draw3D& d) {
     bool taken = mesh_overlay(d);
     taken = floor_overlay(d) || taken;
     weather_overlay(d);
+    taken = colgen_overlay(d) || taken;
     // The marks of the map and of the scripts show faintly through what hides them.
     set_depth_mode(s.layers.through_walls ? 0 : 2);
     taken = taken || marker_overlay(d);
@@ -2233,8 +2269,9 @@ void draw_main_panel() {
         ImGui::SameLine();
         if (ImGui::Button("weather zone")) arm_weather_zone();
         if (ImGui::IsItemHovered())
-            ImGui::SetTooltip("a box where the mod keeps the snow and the rain out, or lets them fall: click its two\n"
-                              "opposite corners on the map, then name it. Windows and doors are its openings.");
+            ImGui::SetTooltip(
+                "a box where the mod keeps the snow and the rain out, or lets them fall: click its two\n"
+                "opposite corners on the map, then name it. Windows and doors are its openings.");
         ImGui::BeginDisabled(!pick.hit);
         ImGui::SameLine();
         if (ImGui::Button("event")) added_thing(doc()->add_event(at, 1.0));
@@ -2334,6 +2371,11 @@ void draw_properties() {
     ImGui::SameLine();
     if (ImGui::SmallButton("copy##position")) copy_to_clipboard(me::point_lua(it.position));
     if (it.kind == me::Kind::Model) {
+        if (ImGui::Button("collision from the model...")) defer([] { colgen_open(); });
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip(
+                "Finds floors, stairs, walls and columns on the faces of the selected models and shows them:\n"
+                "you tick what becomes collision (the Collision panel).");
         double rotation[3] = {it.rotation[0], it.rotation[1], it.rotation[2]};
         if (ImGui::DragScalarN("rotation", ImGuiDataType_Double, rotation, 3, 0.5f, nullptr, nullptr, "%.2f")) {
             d.begin("rotate", gesture());
@@ -2519,7 +2561,7 @@ void near_rebuild(const me::Document& d) {
     s_near.rows.clear();
     for (const me::Item& it : d.items()) {
         if (it.kind == me::Kind::Hidden || !matches(it.id, s_ui.tree_filter)) continue;
-        if (!room_shows(it.position[0], it.position[2])) continue;
+        if (!room_shows(it.position[0], it.position[2]) || !layer_shows(it)) continue;
         const double metres = length(sub(it.position, eye));
         if (metres > s_near.within) continue;
         s_near.rows.push_back({it.key, std::string(me::kind_name(it.kind)) + "  " + it.id, metres});
@@ -2718,6 +2760,13 @@ void draw_scene_panel() {
     }
     ImGui::EndChild();
     ImGui::SeparatorText("Selection");
+    // What a hidden layer holds is selected from this list only: said, with the way back.
+    if (const me::Item* it = !s.selection.empty() ? d.find(s.selection.back()) : nullptr;
+        it != nullptr && !layer_shows(*it)) {
+        ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.3f, 1.0f), "its layer is hidden: not clickable in the picture");
+        ImGui::SameLine();
+        if (ImGui::SmallButton("show the layer")) *layer_switch(it->kind) = true;
+    }
     draw_properties();
 }
 

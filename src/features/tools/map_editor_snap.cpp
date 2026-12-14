@@ -120,6 +120,7 @@ std::vector<Soup> gather(const SnapSkip& skip, const Wanted& wanted) {
     };
     if (doc() != nullptr)
         for (const me::Item& it : doc()->items()) {
+            if (!layer_shows(it) && it.key != s.edit_key) continue;
             if (it.kind == me::Kind::Model) {
                 take_model(it.key);
             } else if (!moved(it.key)) {

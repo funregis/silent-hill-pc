@@ -74,6 +74,7 @@ struct Shaping {
     int level = 0;              // corners not level: 0 ask, 1 lowest, 2 highest, 3 average, 4 a ramp through them
     std::vector<me::Vec3> ask;  // corners waiting for that answer
     bool ask_rectangle = false;
+    int ramp_sides = 1;  // the two side edges of a new ramp: 0 a step, 1 a drop, 2 closed
 };
 Shaping s_shape;
 
@@ -134,9 +135,10 @@ void shape_to(const me::Item& it, std::vector<me::Vec3> corners, std::vector<int
     if (!done) state().status = done.error();
 }
 
-Result<std::string> lay_floor(const std::vector<me::Vec3>& corners) {
+Result<std::string> lay_floor(const std::vector<me::Vec3>& corners, const std::vector<int>& edges = {}) {
     doc()->begin_group("add a floor");
     const Result<std::string> added = doc()->add_floor_outline(corners);
+    if (added && edges.size() == corners.size()) (void)doc()->set_outline(added.value(), corners, edges);
     if (added) give_ground_material(added.value());
     doc()->end_group();
     if (added) {
@@ -231,6 +233,240 @@ void set_heights(const me::Item& it, const std::vector<int>& which, const std::f
     std::vector<me::Vec3> c = it.outline;
     for (const int i : which) c[static_cast<std::size_t>(i)][1] = fn(c[static_cast<std::size_t>(i)][1]);
     shape_to(it, std::move(c), it.edges, label, gesture);
+}
+
+// The height of a floor at a plan point; nothing where it has no ground.
+std::optional<double> floor_height_at(const me::Item& it, double x, double z) {
+    const std::vector<me::Vec3> c = floor_corners(it);
+    const std::vector<std::array<int, 3>> cut =
+        it.outline.empty() ? std::vector<std::array<int, 3>>{{0, 1, 2}, {0, 2, 3}} : triangles(c);
+    for (const std::array<int, 3>& t : cut) {
+        const me::Vec3 &p = c[static_cast<std::size_t>(t[0])], &q = c[static_cast<std::size_t>(t[1])],
+                       &r = c[static_cast<std::size_t>(t[2])];
+        const double det = (q[0] - p[0]) * (r[2] - p[2]) - (r[0] - p[0]) * (q[2] - p[2]);
+        if (std::abs(det) < 1e-12) continue;
+        const double u = ((x - p[0]) * (r[2] - p[2]) - (r[0] - p[0]) * (z - p[2])) / det;
+        const double v = ((q[0] - p[0]) * (z - p[2]) - (x - p[0]) * (q[2] - p[2])) / det;
+        if (u < -1e-9 || v < -1e-9 || u + v > 1.0 + 1e-9) continue;
+        return p[1] + (q[1] - p[1]) * u + (r[1] - p[1]) * v;
+    }
+    return std::nullopt;
+}
+
+// A place on the border of another floor.
+struct BorderPlace {
+    me::Vec3 at{};
+    double off = 0.0;     // how far in plan
+    bool corner = false;  // it is a corner of that floor
+    std::string of;
+};
+
+// The place on the other floors' borders nearest in plan to (x, z), within `reach`.
+std::optional<BorderPlace> border_place(const std::string& but, double x, double z, double reach) {
+    std::optional<BorderPlace> best;
+    for (const me::Item& o : doc()->items()) {
+        if (o.kind != me::Kind::Floor || o.key == but || o.points.size() != 2) continue;
+        if (x < o.points[0][0] - reach || x > o.points[1][0] + reach || z < o.points[0][1] - reach ||
+            z > o.points[1][1] + reach)
+            continue;
+        const std::vector<me::Vec3> c = floor_corners(o);
+        for (std::size_t i = 0; i < c.size(); ++i) {
+            const me::Vec3 &a = c[i], &b = c[(i + 1) % c.size()];
+            const double dx = b[0] - a[0], dz = b[2] - a[2];
+            const double len2 = dx * dx + dz * dz;
+            double t = len2 > 0.0 ? std::clamp(((x - a[0]) * dx + (z - a[2]) * dz) / len2, 0.0, 1.0) : 0.0;
+            // A place a hair from a corner is that corner.
+            if (t * std::sqrt(len2) < 0.02) t = 0.0;
+            if ((1.0 - t) * std::sqrt(len2) < 0.02) t = 1.0;
+            const me::Vec3 at = add(a, mul(sub(b, a), t));
+            const double off = std::hypot(at[0] - x, at[2] - z);
+            if (off > reach || (best && off >= best->off)) continue;
+            best = BorderPlace{at, off, t == 0.0 || t == 1.0, o.key};
+        }
+    }
+    return best;
+}
+
+// The floor a walker at the corner would come from: the highest other floor under it, or the nearest border.
+std::optional<double> floor_under(const std::string& but, const me::Vec3& corner) {
+    std::optional<double> under;
+    for (const me::Item& o : doc()->items()) {
+        if (o.kind != me::Kind::Floor || o.key == but || o.points.size() != 2) continue;
+        const std::optional<double> y = floor_height_at(o, corner[0], corner[2]);
+        // Not a floor well over the corner (a landing above the foot of its own stairs).
+        if (!y || *y < corner[1] - 0.5) continue;
+        if (!under || *y < *under) under = y;
+    }
+    if (under) return under;
+    if (const std::optional<BorderPlace> near = border_place(but, corner[0], corner[2], 0.15)) return near->at[1];
+    return std::nullopt;
+}
+
+// The corners the height buttons work on: the chosen ones, or with none chosen the lower end of a ramp (its two
+// lowest neighbours; y grows downward).
+std::vector<int> corners_to_seat(const me::Item& it, const std::vector<int>& chosen) {
+    if (!chosen.empty()) return chosen;
+    const int n = static_cast<int>(it.outline.size());
+    int best = 0;
+    double low = -1e30;
+    for (int i = 0; i < n; ++i) {
+        const double y =
+            it.outline[static_cast<std::size_t>(i)][1] + it.outline[static_cast<std::size_t>((i + 1) % n)][1];
+        if (y > low) low = y, best = i;
+    }
+    return {best, (best + 1) % n};
+}
+
+void sit_on_floor_below(const me::Item& it, const std::vector<int>& chosen) {
+    std::vector<me::Vec3> c = it.outline;
+    int moved = 0, none = 0;
+    double most = 0.0;
+    for (const int i : corners_to_seat(it, chosen)) {
+        me::Vec3& p = c[static_cast<std::size_t>(i)];
+        const std::optional<double> y = floor_under(it.key, p);
+        if (!y) {
+            ++none;
+            continue;
+        }
+        most = std::max(most, std::abs(*y - p[1]));
+        moved += std::abs(*y - p[1]) > 1e-9 ? 1 : 0;
+        p[1] = *y;
+    }
+    if (moved > 0) shape_to(it, std::move(c), it.edges, "sit on the floor below");
+    char text[160];
+    std::snprintf(text, sizeof(text), "%d corner(s) put on the floor below (by up to %.1f mm)%s", moved, most * 1000.0,
+                  none > 0 ? "; a corner has no other floor under it" : "");
+    state().status = text;
+}
+
+void match_neighbour(const me::Item& it, std::vector<int> chosen) {
+    if (chosen.empty())
+        for (int i = 0; i < static_cast<int>(it.outline.size()); ++i) chosen.push_back(i);
+    std::vector<me::Vec3> c = it.outline;
+    int moved = 0;
+    double most = 0.0;
+    for (const int i : chosen) {
+        me::Vec3& p = c[static_cast<std::size_t>(i)];
+        const std::optional<BorderPlace> near = border_place(it.key, p[0], p[2], 0.25);
+        if (!near) continue;
+        // On a corner of the neighbour the two become one place; along its edge only the height is taken.
+        const me::Vec3 to = near->corner && near->off <= 0.05 ? near->at : me::Vec3{p[0], near->at[1], p[2]};
+        const double by = length(sub(to, p));
+        if (by < 1e-9) continue;
+        most = std::max(most, by);
+        p = to;
+        ++moved;
+    }
+    if (moved > 0) shape_to(it, std::move(c), it.edges, "match the neighbour");
+    char text[160];
+    std::snprintf(text, sizeof(text), "%d corner(s) matched with the floor beside (by up to %.1f mm)", moved,
+                  most * 1000.0);
+    state().status = text;
+}
+
+// "drop" where a walker must not be lifted onto the floor from its side: the sides of a ramp, and every other edge
+// with ground more than a step lower beside it.
+void skirt_edges(const me::Item& it) {
+    const std::size_t n = it.outline.size();
+    std::vector<int> e = it.edges;
+    double lo = it.outline[0][1], hi = lo;
+    for (const me::Vec3& p : it.outline) lo = std::min(lo, p[1]), hi = std::max(hi, p[1]);
+    const double turn = area_xz(it.outline) > 0.0 ? 1.0 : -1.0;
+    int drops = 0;
+    for (std::size_t i = 0; i < n; ++i) {
+        const me::Vec3 &a = it.outline[i], &b = it.outline[(i + 1) % n];
+        const bool side = hi - lo > 0.02 && std::abs(a[1] - b[1]) > (hi - lo) * 0.3;
+        if ((side || edge_over_lower_ground(it.key, a, b, turn)) && e[i] == 0) e[i] = 1, ++drops;
+    }
+    if (drops > 0) shape_to(it, it.outline, std::move(e), "skirt");
+    state().status = drops > 0 ? std::to_string(drops) +
+                                     " edge(s) made a drop: a wall under the edge, as high as "
+                                     "the edge, that follows its corners"
+                               : "no edge needs it: no side of a ramp and no edge over lower ground is a step";
+}
+
+// What a dragged corner snaps to among the mod's collision: a corner of another floor or a point of a wall first,
+// else the edge of a floor under the pointer. `height`: the place has a height of its own (a wall's point has none).
+struct CollisionSnap {
+    me::Vec3 at{};
+    bool height = false;
+    const char* what = "";
+};
+std::optional<CollisionSnap> collision_snap(const std::string& but, double level) {
+    std::optional<CollisionSnap> edge;
+    for (const me::Item& o : doc()->items()) {
+        if (o.key == but || !layer_shows(o)) continue;
+        if (o.kind == me::Kind::Wall) {
+            for (const me::Point& p : o.points)
+                for (const double y : {level, o.top})
+                    if (near_pointer({p[0], y, p[1]}, 11.0f))
+                        return CollisionSnap{{p[0], level, p[1]}, false, "a wall's point"};
+            continue;
+        }
+        if (o.kind != me::Kind::Floor || o.points.size() != 2) continue;
+        const std::vector<me::Vec3> c = floor_corners(o);
+        for (std::size_t i = 0; i < c.size(); ++i) {
+            const me::Vec3 &a = c[i], &b = c[(i + 1) % c.size()];
+            if (near_pointer(v3(a), 11.0f)) return CollisionSnap{a, true, "a floor's corner"};
+            if (edge || !near_pointer_line(v3(a), v3(b), 7.0f)) continue;
+            const std::optional<me::Vec3> at = pointer_on_level((a[1] + b[1]) * 0.5);
+            if (!at) continue;
+            const me::Vec3 e = sub(b, a);
+            const double t =
+                std::clamp(dot(sub(*at, a), {e[0], 0.0, e[2]}) / std::max(e[0] * e[0] + e[2] * e[2], 1e-9), 0.0, 1.0);
+            edge = CollisionSnap{add(a, mul(e, t)), true, "a floor's edge"};
+        }
+    }
+    return edge;
+}
+
+// The corners of the mod's floors that almost meet another floor: a step or a gap too small to be meant.
+struct Mismatch {
+    me::Vec3 at{}, to{};
+    double step = 0.0, gap = 0.0;
+};
+const std::vector<Mismatch>& floor_mismatches() {
+    static std::vector<Mismatch> found;
+    static std::uint32_t revision = ~0u;
+    static const me::Document* of = nullptr;
+    if (of == doc() && revision == doc()->revision()) return found;
+    of = doc();
+    revision = doc()->revision();
+    found.clear();
+    for (const me::Item& it : doc()->items()) {
+        if (it.kind != me::Kind::Floor || it.points.size() != 2) continue;
+        for (const me::Vec3& p : floor_corners(it)) {
+            const std::optional<BorderPlace> near = border_place(it.key, p[0], p[2], 0.03);
+            if (!near) {
+                // Away from any border: a corner that floats or sinks a little at the floor it stands on.
+                const std::optional<double> under = floor_under(it.key, p);
+                if (under && std::abs(*under - p[1]) >= 0.0005 && std::abs(*under - p[1]) < 0.05)
+                    found.push_back(Mismatch{p, {p[0], *under, p[2]}, std::abs(*under - p[1]), 0.0});
+                continue;
+            }
+            const double step = std::abs(near->at[1] - p[1]);
+            if (step >= 0.05 || (step < 0.0005 && near->off < 0.0005)) continue;
+            found.push_back(Mismatch{p, near->at, step, near->off});
+        }
+    }
+    return found;
+}
+
+void draw_mismatches(Draw3D& d) {
+    const Color pink{1.0f, 0.2f, 0.8f, 1.0f};
+    for (const Mismatch& m : floor_mismatches()) {
+        d.knob(v3(m.at), 6.0f, pink);
+        d.line(v3(m.at), v3(m.to), pink, 3.0f);
+        char text[64];
+        if (m.step >= 0.0005 && m.gap >= 0.0005) {
+            std::snprintf(text, sizeof(text), "step %.1f mm, gap %.1f mm", m.step * 1000.0, m.gap * 1000.0);
+        } else if (m.step >= 0.0005) {
+            std::snprintf(text, sizeof(text), "step %.1f mm", m.step * 1000.0);
+        } else {
+            std::snprintf(text, sizeof(text), "gap %.1f mm", m.gap * 1000.0);
+        }
+        d.label(v3(add(m.at, {0.0, -0.08, 0.0})), text, pink);
+    }
 }
 
 void add_corner_on_edge(const me::Item& it, int edge, const me::Vec3& at) {
@@ -341,7 +577,7 @@ void merge_floors(const me::Item& first, const me::Item& second) {
 // The wall end (0 its first point, 1 its last) nearest to the pointer, of a wall other than `but`.
 std::optional<std::pair<std::string, int>> wall_end_under_pointer(const std::string& but) {
     for (const me::Item& it : doc()->items()) {
-        if (it.kind != me::Kind::Wall || it.key == but || it.points.size() < 2) continue;
+        if (it.kind != me::Kind::Wall || it.key == but || it.points.size() < 2 || !layer_shows(it)) continue;
         for (const int end : {0, 1}) {
             const me::Point& p = end == 0 ? it.points.front() : it.points.back();
             if (near_pointer({p[0], it.top, p[1]}, 14.0f)) return std::make_pair(it.key, end);
@@ -410,6 +646,13 @@ void combo_tools() {
     ImGui::SetNextItemWidth(260 * ui_scale());
     ImGui::Combo("corners not level", &s_shape.level,
                  "ask\0level at the lowest\0level at the highest\0level at the average\0a ramp through them\0");
+    ImGui::SetNextItemWidth(260 * ui_scale());
+    ImGui::Combo("sides of a new ramp", &s_shape.ramp_sides, kEdgeNames, 3);
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip(
+            "The two side edges of a ramp made by \"ramp between two edges\" or from the faces of stairs.\n"
+            "drop (as the game's own stairs are): from the ramp he walks off its side and falls; from beside it he\n"
+            "is stopped and not lifted onto it. step: nothing stands there. closed: a wall on both sides.");
 }
 
 void floor_rows(const me::Item& it) {
@@ -492,6 +735,23 @@ void floor_rows(const me::Item& it) {
             ImGui::SetTooltip("a new corner in the middle of this edge (the knife K: where clicked)");
         ImGui::PopID();
     }
+    if (ImGui::Button("sit on the floor below")) sit_on_floor_below(it, which);
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip(
+            "The chosen corners (with none chosen: the lower end of the ramp) take the height of the\n"
+            "other floor under each of them, so the ramp starts level with it.");
+    ImGui::SameLine();
+    if (ImGui::Button("match heights with the neighbour")) match_neighbour(it, which);
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip(
+            "The chosen corners (with none chosen: all) take the height of the other floor's border\n"
+            "within 25 cm of them; a corner within 5 cm of the neighbour's corner goes onto it.");
+    if (ImGui::Button("skirt walls: \"drop\" on the sides and the free edges")) skirt_edges(it);
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip(
+            "A drop edge is a wall under the edge whose top follows the edge's two corners: from the\n"
+            "floor he walks off it and falls, from below he is stopped and not lifted up.\n"
+            "Made on the sides of a ramp and on the edges of a level floor over lower ground.");
     if (which.empty()) {
         ImGui::TextDisabled("click a corner (white) or an edge (orange) in the picture, or tick corners here");
         return;
@@ -671,6 +931,7 @@ bool floor_overlay(Draw3D& d) {
     State& s = state();
     draw_level_question();
     if (doc() == nullptr) return false;
+    if (s.ground_probe && s.layers.floors) draw_mismatches(d);
     const ImGuiIO& io = ImGui::GetIO();
     const bool click = ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !io.WantCaptureMouse && !io.KeyAlt;
     bool taken = false;
@@ -737,6 +998,16 @@ bool floor_overlay(Draw3D& d) {
                         draw_snap_marker(d, *hit);
                     }
                 }
+                // The mod's own collision always takes it (Alt: not): a floor's corner or edge with its height, so
+                // a ramp ends exactly on the floor it leads to, and a wall's point.
+                if (!io.KeyAlt)
+                    if (const std::optional<CollisionSnap> to = collision_snap(it->key, s_drag.pivot[1])) {
+                        by = sub(to->at, s_drag.pivot);
+                        if (!to->height) by[1] = 0.0;
+                        const Color cyan{0.2f, 1.0f, 1.0f, 1.0f};
+                        d.knob(v3(to->at), 10.0f, cyan);
+                        d.label(v3(add(to->at, {0.0, -0.1, 0.0})), to->what, cyan);
+                    }
             }
             for (std::size_t k = 0; k < s_drag.moved.size(); ++k)
                 c[static_cast<std::size_t>(s_drag.moved[k])] = add(s_drag.start[k], by);
@@ -951,7 +1222,8 @@ bool floor_pick(const Pick& pick) {
                 s.status = "ramp: the two edges lie on one line";
                 return true;
             }
-            (void)lay_floor(p);
+            // p[0]-p[1] and p[2]-p[3] are its ends: the edges between them are its sides.
+            (void)lay_floor(p, {0, s_shape.ramp_sides, 0, s_shape.ramp_sides});
             return true;
         }
         case Tool::Meet: {
@@ -993,6 +1265,30 @@ bool floor_pick(const Pick& pick) {
     }
 }
 
+int new_ramp_sides() { return s_shape.ramp_sides; }
+
+bool edge_over_lower_ground(const std::string& but, const me::Vec3& a, const me::Vec3& b, double turn) {
+    const double len = level_gap(a, b);
+    if (len < 1e-6) return false;
+    const double x = (a[0] + b[0]) * 0.5 + (b[2] - a[2]) / len * 0.2 * turn;
+    const double z = (a[2] + b[2]) * 0.5 - (b[0] - a[0]) / len * 0.2 * turn;
+    const double y = (a[1] + b[1]) * 0.5;
+    bool lower = false, any = false;
+    for (const me::Item& o : doc()->items()) {
+        if (o.kind != me::Kind::Floor || o.key == but || o.points.size() != 2) continue;
+        const std::optional<double> beside = floor_height_at(o, x, z);
+        if (!beside) continue;
+        // A floor level with the edge there: he walks on, whatever lies under it.
+        if (std::abs(*beside - y) <= 0.5) return false;
+        any = true;
+        lower = lower || *beside - y > 0.5;
+    }
+    // Where no floor of the mod is beside the edge the map's own ground answers.
+    if (!any)
+        if (const std::optional<double> ground = ground_height(x, z)) lower = *ground - y > 0.5;
+    return lower;
+}
+
 void draw_collision_panel() {
     State& s = state();
     if (!s.on || doc() == nullptr) {
@@ -1001,6 +1297,7 @@ void draw_collision_panel() {
     }
     combo_tools();
     ImGui::Checkbox("show where a character would stand (the ground probe)", &s.ground_probe);
+    colgen_rows();
     const std::vector<std::string> keys = selected_things();
     if (keys.size() == 2) {
         const me::Item* a = doc()->find(keys[0]);
@@ -1016,9 +1313,11 @@ void draw_collision_panel() {
     }
     if (const me::Item* it = chosen_item(me::Kind::Floor)) {
         ImGui::SeparatorText(it->id.c_str());
+        colgen_keep_row(*it);
         floor_rows(*it);
     } else if (const me::Item* wall = chosen_item(me::Kind::Wall)) {
         ImGui::SeparatorText(wall->id.c_str());
+        colgen_keep_row(*wall);
         wall_rows(*wall);
     } else {
         ImGui::TextDisabled("select a floor or a wall: its corners, heights and edges are here");

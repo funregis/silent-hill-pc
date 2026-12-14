@@ -60,6 +60,9 @@ constexpr ToolInfo kTools[] = {
     {Tool::Meet, "Corner onto corner", "",
      "click a corner of the selection, then the corner it has to meet: the selection moves whole"},
     {Tool::WalkHere, "Walk here", "", "click a place: the game plays from there; F2 comes back"},
+    {Tool::Weld, "Weld close points", "",
+     "the places where points of the open mesh lie in each other are marked red: click a mark to make its points "
+     "one, Enter welds them all (the Mesh panel has the distance). Several meshes are combined first (Ctrl+J)"},
     {Tool::CollisionWall, "Collision wall", "",
      "click the line on the ground; Enter or a double click ends: a wall nobody walks through"},
     {Tool::Measure, "Measure", "R", "two clicks: the distance between them"},
@@ -101,6 +104,7 @@ enum class Icon : int {
     FloorRamp,
     Meet,
     WalkHere,
+    Weld,
     Object,
     Vertex,
     Edge,
@@ -233,6 +237,14 @@ void draw_icon(ImDrawList* dl, ImVec2 o, float s, Icon icon, ImU32 ink) {
             dl->AddRect(P(0.56f, 0.14f), P(0.90f, 0.48f), soft, 0.0f, 0, w);
             arrow(P(0.46f, 0.50f), P(0.56f, 0.48f));
             dl->AddCircleFilled(P(0.56f, 0.48f), s * 0.07f, ink);
+            break;
+        }
+        case Icon::Weld: {
+            dl->AddLine(P(0.12f, 0.78f), P(0.44f, 0.52f), soft, w);
+            dl->AddLine(P(0.88f, 0.78f), P(0.56f, 0.52f), soft, w);
+            dl->AddLine(P(0.50f, 0.14f), P(0.50f, 0.44f), soft, w);
+            dl->AddCircleFilled(P(0.44f, 0.52f), s * 0.09f, IM_COL32(255, 70, 60, 255));
+            dl->AddCircleFilled(P(0.56f, 0.52f), s * 0.09f, IM_COL32(255, 70, 60, 255));
             break;
         }
         case Icon::WalkHere: {
@@ -459,7 +471,8 @@ void draw_toolbar() {
         element(Element::Face, Icon::Face, "Faces", "7", "a click selects faces of the selected mesh");
 
         section("Mesh");
-        for (const Tool t : {Tool::Cut, Tool::DrawPolygon, Tool::Extrude, Tool::Paint, Tool::Eyedropper, Tool::Uv})
+        for (const Tool t :
+             {Tool::Cut, Tool::DrawPolygon, Tool::Extrude, Tool::Paint, Tool::Eyedropper, Tool::Uv, Tool::Weld})
             tool(t);
         if (icon_button("delete", Icon::Delete, false, "Delete", "Del",
                         "the selected things, or the selected parts of the mesh")) {
@@ -560,6 +573,10 @@ void draw_status_bar() {
             std::snprintf(right, sizeof(right), "%zu %s selected  |  snap %s %.2f m", count, parts,
                           s.snap ? "on" : "off", s.step);
         }
+        if (!s.layers.models) {
+            ImGui::SameLine();
+            ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.3f, 1.0f), "  models hidden (Layers)");
+        }
         const float width = ImGui::CalcTextSize(right).x;
         ImGui::SameLine(std::max(ImGui::GetCursorPosX() + 20.0f, ImGui::GetWindowWidth() - width - 12.0f * ui_scale()));
         ImGui::TextUnformatted(right);
@@ -573,6 +590,12 @@ void draw_layers_panel() {
     Layers& l = s.layers;
     place_panel(0, 0.0f, 0.0f);
     ImGui::SeparatorText("The mod's things (what the colours mean)");
+    ImGui::Checkbox("show models", &l.models);
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip(
+            "The placed models of the mod. Hidden, they are not drawn, clicked or snapped to, so the\n"
+            "floors, walls, zones and cameras under them are worked on; the Scene list still selects\n"
+            "them. What a layer hides is never caught by a click in the picture.");
     layer("collision walls", &l.walls, kWallColor,
           "mod_collision.json walls: a line on the ground and a low band. Nobody walks through.\nThe selected wall is "
           "drawn to its true top.");
