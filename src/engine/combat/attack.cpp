@@ -628,6 +628,8 @@ std::int32_t run_attack(CombatView& view, int slot, AttackState& state) {
                     const ShotTrace trace = view.trace_shot(state.origin, state.segment[0], slot, fat);
                     if (trace.hit && !trace.character && slot == kPlayerSlot) {
                         view.bullet_impact(trace.point, state.segment[0], state.origin);
+                    } else if (!trace.hit && slot == kPlayerSlot) {
+                        view.bullet_flew(state.origin, state.segment[0]);
                     }
                     if (slot == kPlayerSlot) {
                         const Vec3 reached = trace.hit ? Vec3{trace.point.x - state.origin.x,

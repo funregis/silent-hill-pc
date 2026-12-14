@@ -23,6 +23,7 @@ struct Placed {
     std::array<double, 9> rot{1, 0, 0, 0, 1, 0, 0, 0, 1};
     SurfaceVec trans{};
 
+    bool object = false;
     SurfaceVec to_local(const SurfaceVec& w) const {
         const SurfaceVec d = sub(w, trans);
         return {rot[0] * d[0] + rot[3] * d[1] + rot[6] * d[2], rot[1] * d[0] + rot[4] * d[1] + rot[7] * d[2],
@@ -52,6 +53,7 @@ std::vector<Placed> placed_meshes(std::vector<std::shared_ptr<const CellMesh>>& 
         p.mesh = o.mesh.get();
         p.rot = o.rot;
         p.trans = o.trans;
+        p.object = true;
         out.push_back(p);
     }
     return out;
@@ -115,6 +117,7 @@ std::optional<SurfaceHit> solid_surface_on_segment(const SurfaceVec& from, const
                 // Rotations only: the local normal turns like a direction.
                 const SurfaceVec zero = placed.to_world({0, 0, 0});
                 hit.normal = sub(placed.to_world(n), zero);
+                hit.object = placed.object;
                 hit.point = {from[0] + (to[0] - from[0]) * along, from[1] + (to[1] - from[1]) * along,
                              from[2] + (to[2] - from[2]) * along};
             }

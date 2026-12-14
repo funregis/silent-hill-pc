@@ -179,6 +179,12 @@ public:
     virtual void play_sound(std::string_view name, const Vec3& position, std::int32_t volume_q8) = 0;
     virtual void blood(int slot, const Vec3& position, int strength, int kind) = 0;
     virtual void bullet_impact(const Vec3& point, const Vec3& direction, const Vec3& origin) = 0;
+    // The player's shot met nothing (`segment` is its whole flight from `origin`): only what is drawn may show a mark
+    // of it; nothing of the attack changes.
+    virtual void bullet_flew(const Vec3& origin, const Vec3& segment) {
+        (void)origin;
+        (void)segment;
+    }
     // The stretch the player's shot or swing of attack `attack` passes through (from its start, `offset` long) and the
     // damage it deals (Q12): only a multiplayer game looks at it (friendly fire); nothing of the attack changes.
     virtual void player_strike(const Vec3& from, const Vec3& offset, std::int32_t damage, int attack) {

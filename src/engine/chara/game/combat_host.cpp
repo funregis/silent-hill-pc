@@ -235,6 +235,18 @@ public:
             mark(p, d, o);
         }
     }
+    void bullet_flew(const cb::Vec3& origin, const cb::Vec3& segment) override {
+        const std::optional<sh::render::DecalPoint> at =
+            sh::render::bullet_decal_add_along({origin.x, origin.y, origin.z}, {segment.x, segment.y, segment.z});
+        if (!at) return;
+        // The other players lay their copy round the marked point, as they do for a shot a wall stopped.
+        if (const auto mark = sh::coop::link().player_bullet_mark; mark != nullptr) {
+            const std::int32_t p[3] = {at->x, at->y, at->z};
+            const std::int32_t d[3] = {segment.x, segment.y, segment.z};
+            const std::int32_t o[3] = {origin.x, origin.y, origin.z};
+            mark(p, d, o);
+        }
+    }
     void player_strike(const cb::Vec3& from, const cb::Vec3& offset, std::int32_t damage, int attack) override {
         if (const auto strike = sh::coop::link().player_strike; strike != nullptr) {
             const std::int32_t f[3] = {from.x, from.y, from.z};

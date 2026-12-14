@@ -14,6 +14,9 @@ using SurfaceVec = std::array<double, 3>;  // world, PS1 axes, 256 per metre
 struct SurfaceHit {
     SurfaceVec point{};
     SurfaceVec normal{};  // unit, toward the start of the segment
+    // The surface is a world object's, drawn at its own depth; a cell's is written a little farther than it stands
+    // (kWorldDepthBias), which a mark laid on it counts on.
+    bool object = false;
     // The triangles of the hit surface around the point: same plane and facing, within `patch_radius` of it.
     std::vector<std::array<SurfaceVec, 3>> patch;
 };

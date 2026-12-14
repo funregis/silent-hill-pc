@@ -25,6 +25,7 @@
 #include "render/decals/bullet_hole.h"
 #include "render/draw3d/draw3d.h"
 #include "render/game_view.h"
+#include "render/scene/scene.h"
 #include "render/scene/surface_query.h"
 #include "render/textures/replacements.h"
 
@@ -40,6 +41,7 @@ constexpr std::int32_t kLift = q12(0.004f);       // off the surface, so the mar
 // metre), and how far around the found point its triangles are collected (more than the largest mark's half-diagonal).
 constexpr double kSearchBefore = 128.0;
 constexpr double kSearchPast = 256.0;
+constexpr double kMuzzle = 102.0;  // a shot that met no collision is searched from here on: past the hand
 constexpr double kPatchRadius = 48.0;
 constexpr double kEdgeSlack = 0.3;     // a sample this far outside every triangle is still on the surface
 constexpr double kMinPartArea = 1.0;   // slivers of a clipped mark are not worth a polygon
@@ -77,6 +79,7 @@ struct Decal {
     DecalPoint center;  // world, already lifted off the surface
     DecalPoint normal;  // unit (Q12), out of the surface
     std::uint8_t variant = 0;
+    bool on_object = false;  // its surface is drawn at its own depth (SurfaceHit::object)
     // The whole mark as one quad, or the parts of it that lie on its surface when the surface ends under it.
     std::vector<DecalPolygon> polygons;
 };
@@ -131,6 +134,7 @@ std::vector<Vec2> clipped(std::vector<Vec2> polygon, std::array<Vec2, 3> t) {
 class BulletDecals {
 public:
     void add(const DecalPoint& hit, const DecalPoint& direction, const DecalPoint& origin);
+    std::optional<DecalPoint> add_along(const DecalPoint& origin, const DecalPoint& segment);
     void draw();
     void reset() {
         count_ = 0;
@@ -140,6 +144,8 @@ public:
 
 private:
     bool ensure_texture();
+    // Lays the mark on a found surface; `seed` picks its look. The marked point.
+    DecalPoint lay(const sh::scene::SurfaceHit& surface, const DecalPoint& seed);
 
     std::array<Decal, kMaxDecals> decals_{};
     int count_ = 0;
@@ -178,9 +184,53 @@ void BulletDecals::add(const DecalPoint& hit, const DecalPoint& direction, const
     // Nothing solid there (the bullet met a hole of a fence's or a grate's texture, glass, or a wall that is not
     // drawn): no mark.
     const std::optional<sh::scene::SurfaceHit> surface = sh::scene::solid_surface_on_segment(from, to, kPatchRadius);
-    if (!surface) {
+    if (surface) {
+        lay(*surface, hit);
         return;
     }
+    // The drawn wall may stand well before the collision's (a mod's wall line laid behind its model): then the mark
+    // is on the first thing drawn along the stretch the shot flew before the place searched.
+    const double flight = std::sqrt(flown[0] * flown[0] + flown[1] * flown[1] + flown[2] * flown[2]);
+    if (flight <= kMuzzle + before) {
+        return;
+    }
+    sh::scene::SurfaceVec start;
+    for (std::size_t k = 0; k < 3; ++k) {
+        start[k] = at[k] - dir[k] * (flight - kMuzzle);
+    }
+    if (const std::optional<sh::scene::SurfaceHit> early =
+            sh::scene::solid_surface_on_segment(start, from, kPatchRadius)) {
+        lay(*early, hit);
+    }
+}
+
+std::optional<DecalPoint> BulletDecals::add_along(const DecalPoint& origin, const DecalPoint& segment) {
+    if (!sh::config::settings().bulletDecals) {
+        return std::nullopt;
+    }
+    const double q8 = 1.0 / 16.0;
+    sh::scene::SurfaceVec from = {origin.x * q8, origin.y * q8, origin.z * q8};
+    const sh::scene::SurfaceVec to = {from[0] + segment.x * q8, from[1] + segment.y * q8, from[2] + segment.z * q8};
+    const double length = std::sqrt((to[0] - from[0]) * (to[0] - from[0]) + (to[1] - from[1]) * (to[1] - from[1]) +
+                                    (to[2] - from[2]) * (to[2] - from[2]));
+    if (length <= kMuzzle) {
+        return std::nullopt;
+    }
+    // Past the hand and what it holds, which are drawn things too.
+    for (std::size_t k = 0; k < 3; ++k) {
+        from[k] += (to[k] - from[k]) * kMuzzle / length;
+    }
+    const std::optional<sh::scene::SurfaceHit> surface = sh::scene::solid_surface_on_segment(from, to, kPatchRadius);
+    if (!surface) {
+        return std::nullopt;
+    }
+    return lay(*surface, {static_cast<std::int32_t>(std::lround(surface->point[0] * 16.0)),
+                          static_cast<std::int32_t>(std::lround(surface->point[1] * 16.0)),
+                          static_cast<std::int32_t>(std::lround(surface->point[2] * 16.0))});
+}
+
+DecalPoint BulletDecals::lay(const sh::scene::SurfaceHit& found, const DecalPoint& hit) {
+    const sh::scene::SurfaceHit* surface = &found;
     const sh::scene::SurfaceVec& n = surface->normal;
     const DecalPoint point = {static_cast<std::int32_t>(std::lround(surface->point[0] * 16.0)),
                               static_cast<std::int32_t>(std::lround(surface->point[1] * 16.0)),
@@ -295,20 +345,20 @@ void BulletDecals::add(const DecalPoint& hit, const DecalPoint& direction, const
             }
         }
         if (d.polygons.empty()) {
-            return;
+            return point;
         }
     }
     d.variant = static_cast<std::uint8_t>(look.variant);
-    SH_NOTE("[DECAL] hit at %.2f %.2f %.2f, normal %.2f %.2f %.2f (%.0f deg off the shot), hole %d, %d polygon(s)",
+    d.on_object = surface->object;
+    SH_NOTE("[DECAL] hit at %.2f %.2f %.2f, normal %.2f %.2f %.2f, hole %d, %d polygon(s)",
             static_cast<double>(point.x) / 4096.0, static_cast<double>(point.y) / 4096.0,
-            static_cast<double>(point.z) / 4096.0, n[0], n[1], n[2],
-            std::acos(std::clamp(-(n[0] * dir[0] + n[1] * dir[1] + n[2] * dir[2]), -1.0, 1.0)) * 57.29578, look.variant,
-            static_cast<int>(d.polygons.size()));
+            static_cast<double>(point.z) / 4096.0, n[0], n[1], n[2], look.variant, static_cast<int>(d.polygons.size()));
     decals_[static_cast<std::size_t>(head_)] = d;
     head_ = (head_ + 1) % kMaxDecals;
     if (count_ < kMaxDecals) {
         ++count_;
     }
+    return point;
 }
 
 // Puts the sheet among the replacement pictures. Runs from the draw, where the device exists, and again after every
@@ -369,6 +419,11 @@ void BulletDecals::draw() {
         if (facing >= 0) {
             continue;
         }
+        // A cell is written kWorldDepthBias behind itself along its normal, so a mark on it wins by standing where
+        // it is. A world object is written where it stands: the mark on it is tested that much nearer instead, or
+        // the two would fight for every pixel. Along a pixel's ray the margin is setback * depth / h, h the eye's
+        // distance to the mark's plane (the normal handed to the view is 256 long).
+        const double plane_distance = static_cast<double>(-facing) / 256.0;
 
         for (const DecalPolygon& part : d.polygons) {
         sh::draw3d::Polygon quad;
@@ -404,6 +459,12 @@ void BulletDecals::draw() {
             v.fog = fog_byte(air, r.v.sz);
             sh::effects::drawer::corner_records(r, v);
             depth.sz[static_cast<std::size_t>(k)] = r.v.sz;
+            if (d.on_object) {
+                const double z = static_cast<double>(r.v.sz);
+                const double margin =
+                    std::min(sh::scene::kWorldDepthBias * z / std::max(plane_distance, 1.0), z * 0.25);
+                depth.sz[static_cast<std::size_t>(k)] = static_cast<std::uint32_t>(std::max(33.0, z - margin));
+            }
             depth_sum += r.v.sz;
             depth_max = r.v.sz > depth_max ? r.v.sz : depth_max;
         }
@@ -412,8 +473,10 @@ void BulletDecals::draw() {
         }
         quad.depth = depth;
         // A quarter of the corners' mean depth, as the ordering table of the characters counts it.
+        // A world object is drawn where its origin sorts it, which may be after anything on it: a mark on one
+        // goes last in the world (it is tested against the depth of all that was drawn).
         const int bucket = static_cast<int>(((depth_sum / part.count) >> 2) >> kOtShift) - kOtLift;
-        sh::draw3d::submit(quad, world_order_key(bucket), depth_max);
+        sh::draw3d::submit(quad, world_order_key(d.on_object ? 1 : bucket), depth_max);
         }
     }
 }
@@ -422,6 +485,10 @@ void BulletDecals::draw() {
 
 void bullet_decal_add(const DecalPoint& hit, const DecalPoint& direction, const DecalPoint& origin) {
     decals().add(hit, direction, origin);
+}
+
+std::optional<DecalPoint> bullet_decal_add_along(const DecalPoint& origin, const DecalPoint& segment) {
+    return decals().add_along(origin, segment);
 }
 
 }  // namespace sh::render
