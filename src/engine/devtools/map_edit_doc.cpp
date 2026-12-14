@@ -759,11 +759,13 @@ Result<std::string> Document::add_floor(const Point& a, const Point& b, double y
     return Result<std::string>::ok("floor:" + id);
 }
 
-Result<std::string> Document::add_wall(const std::vector<Point>& line, double top) {
+Result<std::string> Document::add_wall(const std::vector<Point>& line, double top, const std::string& name) {
     if (!is_open()) return Result<std::string>::fail("no document is open");
     if (line.size() < 2 || line.size() > kMaxWallPoints)
         return Result<std::string>::fail("a wall is a line of 2 to 64 points");
-    const std::string id = free_id(Kind::Wall, mod_id_ + ":wall");
+    if (!name.empty() && !ids::valid_id(mod_id_ + ":" + name))
+        return Result<std::string>::fail("a name is small Latin letters, digits and _");
+    const std::string id = free_id(Kind::Wall, mod_id_ + ":" + (name.empty() ? "wall" : name));
     const bool own_step = !open_step_;
     if (own_step) begin("add " + id);
     touch(1);
@@ -984,8 +986,8 @@ Result<std::string> Document::add_weather(const Point& a, const Point& b, const 
 Result<std::string> Document::rename(std::string_view key, const std::string& name) {
     const Item* it = find(key);
     if (it == nullptr) return Result<std::string>::fail(no_such(key).error());
-    if (it->kind != Kind::Room && it->kind != Kind::Weather)
-        return Result<std::string>::fail("only a room area or a weather zone is renamed here");
+    if (it->kind != Kind::Room && it->kind != Kind::Weather && it->kind != Kind::Floor && it->kind != Kind::Wall)
+        return Result<std::string>::fail("only a room area, a weather zone, a floor or a wall is renamed here");
     if (it->id == name) return Result<std::string>::ok(std::string(key));
     if (const Result<void> free = name_is_free(name, key); !free) return Result<std::string>::fail(free.error());
     const Kind kind = it->kind;
@@ -1377,11 +1379,13 @@ void keep_ramp(Value& r, Kind kind, const std::vector<Point>& before) {
 }
 }  // namespace
 
-Result<std::string> Document::add_floor_outline(const std::vector<Vec3>& corners) {
+Result<std::string> Document::add_floor_outline(const std::vector<Vec3>& corners, const std::string& name) {
     if (!is_open()) return Result<std::string>::fail("no document is open");
     if (corners.size() < 3 || corners.size() > kMaxFloorCorners)
         return Result<std::string>::fail("a floor has 3 to 32 corners");
-    const std::string id = free_id(Kind::Floor, mod_id_ + ":floor");
+    if (!name.empty() && !ids::valid_id(mod_id_ + ":" + name))
+        return Result<std::string>::fail("a name is small Latin letters, digits and _");
+    const std::string id = free_id(Kind::Floor, mod_id_ + ":" + (name.empty() ? "floor" : name));
     const bool own_step = !open_step_;
     if (own_step) begin("add " + id);
     touch(1);

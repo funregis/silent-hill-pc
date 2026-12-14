@@ -18,6 +18,7 @@ add_library(sh_devtools STATIC
     placement_edit.cpp
     map_edit_doc.cpp
     mesh_edit.cpp
+    collision_from_mesh.cpp
     area_instances.cpp
     mcp_server.cpp)
 

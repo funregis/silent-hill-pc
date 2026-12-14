@@ -126,7 +126,9 @@ public:
 
     Result<std::string> add_model(const ModelSource& source, const Vec3& position, const Vec3& rotation);
     Result<std::string> add_floor(const Point& a, const Point& b, double y);
-    Result<std::string> add_wall(const std::vector<Point>& line, double top);
+    // `name` (floors of an outline and walls): the name its id starts with instead of "floor" or "wall"; the id is
+    // "<mod>:<name>_<n>".
+    Result<std::string> add_wall(const std::vector<Point>& line, double top, const std::string& name = {});
     Result<std::string> add_foliage(const Vec3& point, int kind);
     // A camera zone of the mod's own over the rectangle; `fixed`: a camera standing at `position` that keeps `look_at`
     // in the picture.
@@ -136,7 +138,8 @@ public:
     Result<std::string> add_room(const Point& a, const Point& b, int number, const std::string& name = {});
     // A weather zone over a rectangle; `kind` is "none", "snow", "rain" or "weather".
     Result<std::string> add_weather(const Point& a, const Point& b, const std::string& id, const std::string& kind);
-    // Another name for a room area or a weather zone (its key changes with it; the new key is returned).
+    // Another name for a room area, a weather zone, a floor or a wall (its key changes with it; the new key is
+    // returned).
     Result<std::string> rename(std::string_view key, const std::string& name);
     // A weather zone's kind, its heights (nothing: every height), whether its file lists it as on, the flags it
     // follows ("enabled_when", "disabled_when": names joined by spaces, empty for none) and its openings.
@@ -188,7 +191,7 @@ public:
     Result<void> set_ramp(std::string_view key, double y, const Point& slope);
     // A floor of any outline: a new one, and the corners (with the edges' kinds, as many, or none) of one that is
     // there; a floor of a rectangle becomes one of an outline.
-    Result<std::string> add_floor_outline(const std::vector<Vec3>& corners);
+    Result<std::string> add_floor_outline(const std::vector<Vec3>& corners, const std::string& name = {});
     Result<void> set_outline(std::string_view key, const std::vector<Vec3>& corners, const std::vector<int>& edges,
                              const char* label = "shape");
     // A number of the record by its key in the file ("y", "top", "ground", "room", "kind", ...).

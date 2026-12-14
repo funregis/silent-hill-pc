@@ -381,6 +381,29 @@ SH_TEST(map_edit_doc_new_files_and_layout) {
     fs::remove_all(root);
 }
 
+SH_TEST(map_edit_doc_names_floors_and_walls) {
+    const fs::path root = fs::temp_directory_path() / "sh_map_edit_test" / "names";
+    fs::remove_all(root);
+    me::Document doc;
+    SH_CHECK(doc.open(root, "fresh.mod", "map0_s00"));
+    // A floor and a wall made for a model carry its name, numbered like the plain ones.
+    const auto floor = doc.add_floor_outline({{0, 0, 0}, {2, 0, 0}, {2, -1, 3}}, "yard_auto_floor");
+    SH_CHECK(floor && floor.value() == "floor:fresh.mod:yard_auto_floor_1");
+    const auto wall = doc.add_wall({{0, 0}, {1, 0}}, -2.5, "yard_auto_wall");
+    SH_CHECK(wall && wall.value() == "wall:fresh.mod:yard_auto_wall_1");
+    SH_CHECK(doc.add_wall({{0, 0}, {1, 0}}, -2.5, "yard_auto_wall").value() == "wall:fresh.mod:yard_auto_wall_2");
+    SH_CHECK(!doc.add_wall({{0, 0}, {1, 0}}, -2.5, "Yard Wall"));
+    // Renamed, it keeps its record; a taken name and another mod's are refused.
+    const auto kept = doc.rename(wall.value(), "fresh.mod:yard_kept_wall_1");
+    SH_CHECK(kept && kept.value() == "wall:fresh.mod:yard_kept_wall_1" && doc.find(wall.value()) == nullptr);
+    SH_CHECK(doc.find(kept.value())->points.size() == 2);
+    SH_CHECK(!doc.rename(kept.value(), "fresh.mod:yard_auto_wall_2"));
+    SH_CHECK(!doc.rename(kept.value(), "other.mod:wall"));
+    SH_CHECK(doc.rename(floor.value(), "fresh.mod:porch"));
+    SH_CHECK(doc.find("floor:fresh.mod:porch")->outline.size() == 3);
+    fs::remove_all(root);
+}
+
 SH_TEST(map_edit_points_as_a_mod_writes_them) {
     // Q12() truncates a single precision product toward zero.
     SH_CHECK(me::to_q12(-0.01) == -40 && me::to_q12(134.6) == 551321 && me::to_q12(-18.2444) == -74729);
