@@ -1,8 +1,10 @@
 #version 460
-// The ray-traced signals' own denoiser (RENDER.md 2.2b): a temporal pass that reprojects the last frame's history
-// through the camera's motion and keeps it where the surface is the same, then edge-stopped a-trous passes over
-// the screen (depth and normal decide what is the same surface). Three signals at once: the flashlight's shadow,
-// the reflection and the bounce light; a signal whose effect is off is passed through.
+// The ray-traced signals' own denoiser (RENDER.md 2.2b), variance guided: a temporal pass that finds the last frame's
+// history where the surface was (the camera's and the things' own motion, traced with the frame), keeps it where the
+// surface is the same and holds it to what this frame's neighbourhood shows, then edge-stopped a-trous passes over the
+// screen. How noisy a pixel still is decides how far those blur across differences of brightness: a converged shadow
+// keeps its edge. Three signals at once: the flashlight's shadow, the reflection and the bounce light; a signal whose
+// effect is off is passed through.
 
 layout(local_size_x = 8, local_size_y = 8) in;
 
@@ -22,6 +24,7 @@ layout(set = 0, binding = 0, std140) uniform RtFrame {
     vec4 u_up;
     vec4 u_fogRampP;
     vec4 u_fogRamp[32];
+    vec4 u_lightInfo;  // y: 1 rt_lights
 };
 
 layout(set = 0, binding = 1, rgba16f) uniform readonly image2D i_gbuf;
@@ -35,17 +38,27 @@ layout(set = 0, binding = 8, rgba16f) uniform readonly image2D i_h2;
 layout(set = 0, binding = 9, rgba16f) uniform writeonly image2D o_0;
 layout(set = 0, binding = 10, rgba16f) uniform writeonly image2D o_1;
 layout(set = 0, binding = 11, rgba16f) uniform writeonly image2D o_2;
+layout(set = 0, binding = 12, rgba16f) uniform readonly image2D i_motion;       // rt_trace.comp o_motion
+layout(set = 0, binding = 13, rgba16f) uniform readonly image2D i_prevMoments;  // per signal: mean squared luminance
+layout(set = 0, binding = 14, rgba16f) uniform writeonly image2D o_moments;
+layout(set = 0, binding = 15, rgba16f) uniform readonly image2D i_variance;  // per signal: the variance of the mean
+layout(set = 0, binding = 16, rgba16f) uniform writeonly image2D o_variance;
 
 layout(push_constant) uniform Pass {
     int u_mode;   // 0 temporal, 1 a-trous
     int u_step;   // a-trous: tap spacing in pixels
     int u_last;   // a-trous: the last pass, whose alpha is the view z the shading compares with
-    int u_reset;  // temporal: no history (first frame, a cut, a new size)
+    int u_reset;  // temporal: no history (first frame, a new size)
 };
 
-// The most a pixel keeps of its history: the flashlight moves with the player, so its shadow must follow quickly.
-const float kMinAlpha = 0.2;
 const float kMaxHistory = 24.0;
+// Per signal (shadow, reflection, light): the least share of the new frame, and how many standard deviations of the
+// new frame's neighbourhood the history may lie from its mean. The flashlight moves with the player, so its shadow has
+// to follow at once; the light's rays are sparse, and a tight hold would lose the rare bright ones.
+const float kMinAlpha[3] = float[](0.1, 0.1, 0.07);
+const float kHold[3] = float[](1.25, 2.0, 3.0);
+
+float Luma(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
 
 vec4 Load(int s, ivec2 p) {
     return s == 0 ? imageLoad(i_a0, p) : (s == 1 ? imageLoad(i_a1, p) : imageLoad(i_a2, p));
@@ -61,74 +74,173 @@ void Store(int s, ivec2 p, vec4 v) {
     else imageStore(o_2, p, v);
 }
 
-bool SignalOn(int s) { return s == 0 ? u_effects.x > 0.5 : (s == 1 ? u_effects.y > 0.5 : u_effects.z > 0.5); }
+// The map lights' light comes in the bounce signal and their highlights in the reflection, also where those effects
+// are off (rt_lights).
+bool SignalOn(int s) {
+    if (s == 0) return u_effects.x > 0.5;
+    return u_lightInfo.y > 0.5 || (s == 1 ? u_effects.y : u_effects.z) > 0.5;
+}
 
-void main() {
-    ivec2 rel = ivec2(gl_GlobalInvocationID.xy);
-    if (rel.x >= int(u_viewport.z) || rel.y >= int(u_viewport.w)) return;
-    ivec2 px = rel + ivec2(u_viewport.xy);
-    vec4 g = imageLoad(i_gbuf, px);
+void Temporal(ivec2 px, vec4 g, ivec2 lo, ivec2 hi) {
     float z = g.w;
-
-    if (u_mode == 0) {
-        // Where this surface was last frame.
-        bool valid = false;
-        ivec2 pp = ivec2(0);
-        if (z > 0.0 && u_reset == 0) {
-            vec2 c = vec2(px) + 0.5;
-            vec3 p = vec3(c.x * u_pixelRay.x + u_pixelRay.y, c.y * u_pixelRay.z + u_pixelRay.w, 1.0) * z;
-            vec3 q = (u_prevFromCur * vec4(p, 1.0)).xyz;
-            if (q.z > 1.0) {
-                vec2 r = q.xy / q.z;
-                vec2 pc = vec2((r.x - u_prevPixelRay.y) / u_prevPixelRay.x, (r.y - u_prevPixelRay.w) / u_prevPixelRay.z);
-                pp = ivec2(floor(pc));
-                ivec2 lo = ivec2(u_viewport.xy), hi = lo + ivec2(u_viewport.zw) - 1;
-                if (all(greaterThanEqual(pp, lo)) && all(lessThanEqual(pp, hi))) {
-                    vec4 pg = imageLoad(i_prevGbuf, pp);
-                    valid = pg.w > 0.0 && abs(pg.w - q.z) < 4.0 + 0.03 * q.z && dot(pg.xyz, mat3(u_prevFromCur) * g.xyz) > 0.8;
-                }
-            }
+    // The four pixels of the last frame around the place this surface had, those that show the same surface.
+    vec4 motion = imageLoad(i_motion, px);
+    ivec2 at[4];
+    float w[4] = float[](0.0, 0.0, 0.0, 0.0);
+    float wsum = 0.0;
+    if (z > 0.0 && u_reset == 0 && motion.w > 0.5) {
+        vec2 pc = vec2(px) + motion.xy;
+        ivec2 b = ivec2(floor(pc));
+        vec2 f = pc - vec2(b);
+        vec3 n = mat3(u_prevFromCur) * g.xyz;
+        for (int i = 0; i < 4; ++i) {
+            ivec2 o = ivec2(i & 1, i >> 1);
+            at[i] = b + o;
+            if (any(lessThan(at[i], lo)) || any(greaterThan(at[i], hi))) continue;
+            vec4 pg = imageLoad(i_prevGbuf, at[i]);
+            // A thing that moved may have turned: only its depth tells.
+            bool same = pg.w > 0.0 && abs(pg.w - motion.z) < 4.0 + 0.03 * motion.z &&
+                        (motion.w > 1.5 || dot(pg.xyz, n) > 0.8);
+            if (!same) continue;
+            w[i] = (o.x == 1 ? f.x : 1.0 - f.x) * (o.y == 1 ? f.y : 1.0 - f.y);
+            wsum += w[i];
         }
-        for (int s = 0; s < 3; ++s) {
-            vec4 raw = Load(s, px);
-            if (!SignalOn(s) || z <= 0.0) {
-                Store(s, px, vec4(raw.rgb, 1.0));
-                continue;
-            }
-            vec4 h = valid ? History(s, pp) : vec4(0.0);
-            float len = valid ? min(h.a + 1.0, kMaxHistory) : 1.0;
-            float alpha = max(1.0 / len, kMinAlpha);
-            Store(s, px, vec4(mix(h.rgb, raw.rgb, valid ? alpha : 1.0), len));
-        }
-        return;
     }
+    bool valid = wsum > 0.01;
+    vec3 pastMoments = vec3(0.0);
+    if (valid)
+        for (int i = 0; i < 4; ++i)
+            if (w[i] > 0.0) pastMoments += imageLoad(i_prevMoments, at[i]).rgb * (w[i] / wsum);
 
-    // A-trous: a 5x5 B3 kernel with holes of u_step pixels, weighed by depth and normal similarity.
-    const float k[3] = float[](0.375, 0.25, 0.0625);
+    vec3 moments = vec3(0.0), variance = vec3(0.0);
     for (int s = 0; s < 3; ++s) {
-        vec4 centre = Load(s, px);
+        vec4 raw = Load(s, px);
         if (!SignalOn(s) || z <= 0.0) {
-            Store(s, px, vec4(centre.rgb, u_last != 0 ? z : centre.a));
+            Store(s, px, vec4(raw.rgb, 1.0));
             continue;
         }
-        vec3 sum = vec3(0.0);
-        float wsum = 0.0;
+        // What this frame shows around the pixel on the same surface; the pixel itself always counts.
+        vec3 m1 = raw.rgb, m2 = raw.rgb * raw.rgb;
+        float l1 = Luma(raw.rgb), l2 = l1 * l1, n = 1.0;
+        for (int dy = -2; dy <= 2; ++dy) {
+            for (int dx = -2; dx <= 2; ++dx) {
+                if (dx == 0 && dy == 0) continue;
+                ivec2 q = px + ivec2(dx, dy);
+                if (any(lessThan(q, lo)) || any(greaterThan(q, hi))) continue;
+                vec4 qg = imageLoad(i_gbuf, q);
+                if (qg.w <= 0.0 || abs(qg.w - z) > 4.0 + 0.03 * z || dot(qg.xyz, g.xyz) < 0.8) continue;
+                vec3 c = Load(s, q).rgb;
+                float l = Luma(c);
+                m1 += c;
+                m2 += c * c;
+                l1 += l;
+                l2 += l * l;
+                n += 1.0;
+            }
+        }
+        m1 /= n;
+        m2 /= n;
+        l1 /= n;
+        l2 /= n;
+        vec3 sd = sqrt(max(m2 - m1 * m1, vec3(0.0)));
+        float spatial = max(l2 - l1 * l1, 0.0);
+        // One ray that hit a lamp's highlight is no reason for a spark that takes a dozen frames to fade.
+        if (s != 0) {
+            float top = l1 + 4.0 * sqrt(spatial), l = Luma(raw.rgb);
+            if (l > top && l > 0.0) raw.rgb *= top / l;
+        }
+        float len = 1.0, alpha = 1.0;
+        vec3 value = raw.rgb;
+        float second = Luma(raw.rgb) * Luma(raw.rgb);
+        if (valid) {
+            vec4 h = vec4(0.0);
+            for (int i = 0; i < 4; ++i)
+                if (w[i] > 0.0) h += History(s, at[i]) * (w[i] / wsum);
+            vec3 hold = sd * kHold[s] + 0.004;
+            vec3 held = clamp(h.rgb, m1 - hold, m1 + hold);
+            // History far from what is there now is old news: it counts for less from here on.
+            float off = abs(Luma(h.rgb) - Luma(held)) / (Luma(hold) + 0.02);
+            len = min(h.a / (1.0 + off) + 1.0, kMaxHistory);
+            alpha = max(1.0 / len, kMinAlpha[s]);
+            value = mix(held, raw.rgb, alpha);
+            second = mix(pastMoments[s], second, alpha);
+        }
+        float lum = Luma(value);
+        float var = max(second - lum * lum, 0.0);
+        // A short history says little about the noise, and a sparse signal can look calm by luck.
+        if (len < 4.0) var = max(var, spatial);
+        else if (s != 0) var = max(var, 0.5 * spatial);
+        moments[s] = second;
+        variance[s] = var * alpha / (2.0 - alpha);
+        Store(s, px, vec4(value, len));
+    }
+    imageStore(o_moments, px, vec4(moments, 1.0));
+    imageStore(o_variance, px, vec4(variance, 1.0));
+}
+
+// A-trous: a 5x5 B3 kernel with holes of u_step pixels, weighed by depth, normal and, against the noise left, brightness.
+void Atrous(ivec2 px, vec4 g, ivec2 lo, ivec2 hi) {
+    float z = g.w;
+    const float k[3] = float[](0.375, 0.25, 0.0625);
+    vec4 centre[3];
+    vec3 lum = vec3(0.0);
+    for (int s = 0; s < 3; ++s) {
+        centre[s] = Load(s, px);
+        lum[s] = Luma(centre[s].rgb);
+    }
+    vec3 sum[3] = vec3[](vec3(0.0), vec3(0.0), vec3(0.0));
+    vec3 wsum = vec3(0.0), vsum = vec3(0.0);
+    if (z > 0.0) {
+        // The variance is noisy itself: its mean over the neighbours.
+        vec3 around = vec3(0.0);
+        float asum = 0.0;
+        for (int dy = -1; dy <= 1; ++dy) {
+            for (int dx = -1; dx <= 1; ++dx) {
+                ivec2 q = px + ivec2(dx, dy);
+                if (any(lessThan(q, lo)) || any(greaterThan(q, hi))) continue;
+                float w = (dx == 0 ? 0.5 : 0.25) * (dy == 0 ? 0.5 : 0.25);
+                around += imageLoad(i_variance, q).rgb * w;
+                asum += w;
+            }
+        }
+        vec3 reach = 4.0 * sqrt(max(around / asum, vec3(0.0))) + 0.01;
         for (int dy = -2; dy <= 2; ++dy) {
             for (int dx = -2; dx <= 2; ++dx) {
                 ivec2 q = px + ivec2(dx, dy) * u_step;
-                if (q.x < int(u_viewport.x) || q.y < int(u_viewport.y) || q.x >= int(u_viewport.x + u_viewport.z) ||
-                    q.y >= int(u_viewport.y + u_viewport.w))
-                    continue;
+                if (any(lessThan(q, lo)) || any(greaterThan(q, hi))) continue;
                 vec4 qg = imageLoad(i_gbuf, q);
                 if (qg.w <= 0.0) continue;
                 float wz = exp(-abs(qg.w - z) / (1.0 + 0.01 * z * float(u_step)));
                 float wn = pow(max(dot(qg.xyz, g.xyz), 0.0), 32.0);
-                float w = k[abs(dx)] * k[abs(dy)] * wz * wn;
-                sum += Load(s, q).rgb * w;
-                wsum += w;
+                float wg = k[abs(dx)] * k[abs(dy)] * wz * wn;
+                if (wg <= 1e-5) continue;
+                vec3 qv = imageLoad(i_variance, q).rgb;
+                for (int s = 0; s < 3; ++s) {
+                    if (!SignalOn(s)) continue;
+                    vec3 c = Load(s, q).rgb;
+                    float w = wg * exp(-abs(Luma(c) - lum[s]) / reach[s]);
+                    sum[s] += c * w;
+                    wsum[s] += w;
+                    vsum[s] += qv[s] * w * w;
+                }
             }
         }
-        vec3 v = wsum > 0.0 ? sum / wsum : centre.rgb;
-        Store(s, px, vec4(v, u_last != 0 ? z : centre.a));
     }
+    vec3 variance = vec3(0.0);
+    for (int s = 0; s < 3; ++s) {
+        bool on = SignalOn(s) && z > 0.0 && wsum[s] > 0.0;
+        if (on) variance[s] = vsum[s] / (wsum[s] * wsum[s]);
+        Store(s, px, vec4(on ? sum[s] / wsum[s] : centre[s].rgb, u_last != 0 ? z : centre[s].a));
+    }
+    imageStore(o_variance, px, vec4(variance, 1.0));
+}
+
+void main() {
+    ivec2 rel = ivec2(gl_GlobalInvocationID.xy);
+    if (rel.x >= int(u_viewport.z) || rel.y >= int(u_viewport.w)) return;
+    ivec2 lo = ivec2(u_viewport.xy), hi = lo + ivec2(u_viewport.zw) - 1;
+    ivec2 px = rel + lo;
+    vec4 g = imageLoad(i_gbuf, px);
+    if (u_mode == 0) Temporal(px, g, lo, hi);
+    else Atrous(px, g, lo, hi);
 }

@@ -190,6 +190,19 @@ inline constexpr int kObjectItem = 0x20000000;
 // it to, after the lamp's glint and octagon, which it darkens (the frame's scene entry of code kWaterItem + 1).
 inline constexpr int kWaterItem = 0x10000000;
 
+// The moving things of the last ray-traced frame (SceneRenderer::ray_scene).
+struct RayHistory {
+    struct Posed {
+        std::uint64_t texture_key = 0;
+        std::size_t indices = 0;
+        std::vector<std::array<float, 3>> vertices;  // view space of that frame
+    };
+    bool valid = false;
+    Camera camera;
+    std::vector<ObjectRef> objects;
+    std::vector<Posed> posed;
+};
+
 // What the game asked to be drawn this frame.
 struct Frame {
     std::uint64_t serial = 0;    // counts frames: a renderer prepares each frame once
@@ -476,7 +489,9 @@ public:
     bool reflect(rhi::CommandList& cmd, const Frame& frame, const View& view);
     // What the frame's rays can hit (rhi_vulkan_rt.h): the frame's cells and world objects as kept meshes placed in
     // view space, and its posed meshes as one mesh of the frame. After prepare(); isolated models are left out.
-    void ray_scene(const Frame& frame, rhi::RayScene* out) const;
+    // `history`: what the last traced frame showed, kept by the caller and replaced by this frame's; the moving things
+    // of `out` carry where they were in it.
+    void ray_scene(const Frame& frame, rhi::RayScene* out, RayHistory* history) const;
 
     struct Stats {
         std::uint64_t frames = 0;

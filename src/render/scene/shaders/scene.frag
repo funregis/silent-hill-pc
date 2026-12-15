@@ -50,7 +50,7 @@ SH_SAMPLER(2) uniform sampler2D s_shadowTint;
 
 SH_UBO(0) uniform FsFrame {
     vec4 u_fog;      // rgb: fog colour, a: fog strength
-    vec4 u_modes;    // y: soft fog, z: filter (0 nearest)
+    vec4 u_modes;    // x: the relief's strength (surface_relief), y: soft fog, z: filter (0 nearest)
     vec4 u_dither;   // z: deband, w: target height (top-left gl_FragCoord flip)
     vec4 u_flMode;   // x: flashlight on, y: style (1 Classic, 0 Modern), z: soft highlights, w: range
     vec4 u_flPos;    // xyz: light position (view space), w: inner cone cosine
@@ -880,6 +880,48 @@ vec3 SurfaceNormal(vec3 p) {
     return N;
 }
 
+// The relief drawn in a map surface's picture (surface_relief): its light and dark texels read as heights, which tilt the
+// normal the lights see, so mortar, planks and rust catch the beam from the side. Map surfaces only (their triangles
+// carry a UV box); it fades where a texel gets smaller than a pixel. The twin of rt_trace.comp's ReliefNormal.
+float HeightAt(vec2 q, vec2 lo, vec2 hi, ivec2 size, float centre) {
+    vec2 p = clamp(q, lo + 0.5, hi + 0.5) - 0.5;
+    ivec2 b = ivec2(floor(p));
+    vec2 f = p - vec2(b);
+    float sum = 0.0, cov = 0.0;
+    for (int i = 0; i < 4; ++i) {
+        ivec2 o = ivec2(i & 1, i >> 1);
+        float w = (o.x == 1 ? f.x : 1.0 - f.x) * (o.y == 1 ? f.y : 1.0 - f.y);
+        vec4 c = TexelAt(b + o, size, 0);
+        if (c.a < 0.25) continue;
+        sum += dot(c.rgb, vec3(0.2126, 0.7152, 0.0722)) * w;
+        cov += w;
+    }
+    return cov > 0.01 ? mix(centre, sum / cov, min(cov, 1.0)) : centre;
+}
+
+vec3 ReliefNormal(vec3 p, vec3 N, vec3 albedo) {
+    ivec2 isz = textureSize(s_tex, 0);
+    vec2 size = vec2(isz);
+    vec2 q = v_uv * size - 0.5;
+    vec3 p1 = dFdx(p), p2 = dFdy(p);
+    vec2 q1 = dFdx(q), q2 = dFdy(q);
+    float det = q1.x * q2.y - q2.x * q1.y;
+    vec3 tu = (p1 * q2.y - p2 * q1.y) * sign(det), tv = (p2 * q1.x - p1 * q2.x) * sign(det);
+    float lu = length(tu), lv = length(tv);
+    // An upscaled picture has several texels where the original had one.
+    float stride = max(1.0, size.x / 256.0);
+    float fade = 1.0 - smoothstep(0.6, 1.6, max(length(q1), length(q2)) / stride);
+    if (det == 0.0 || lu < 1e-9 || lv < 1e-9 || fade <= 0.0) return N;
+    vec2 lo = floor(v_box.xy * size), hi = max(lo, floor(v_box.zw * size) - 1.0);
+    float centre = dot(albedo, vec3(0.2126, 0.7152, 0.0722));
+    float l = HeightAt(q - vec2(stride, 0.0), lo, hi, isz, centre);
+    float r = HeightAt(q + vec2(stride, 0.0), lo, hi, isz, centre);
+    float d = HeightAt(q - vec2(0.0, stride), lo, hi, isz, centre);
+    float u = HeightAt(q + vec2(0.0, stride), lo, hi, isz, centre);
+    vec2 slope = clamp(vec2((r - l) / (r + l + 0.12), (u - d) / (u + d + 0.12)), vec2(-0.6), vec2(0.6));
+    return normalize(N - (tu / lu * slope.x + tv / lv * slope.y) * (u_modes.x * fade));
+}
+
 // scene.vert's point light rule (SceneVertexColor, mode 1) at the pixel p with the rule's normal n: the colour a vertex
 // here would get. The rule is far from linear over a large face (the ground behind the lamp, a wall the beam's edge
 // crosses), so interpolated from the corners it moves by triangles as the lamp does; its terms are continuous here,
@@ -1010,6 +1052,14 @@ void main() {
         rgb = Mirrored(ndc * 0.5 + 0.5) * u_wTint.rgb;
     }
 
+    // The normals the lights see: the plain one, and the one the picture's relief tilts.
+    bool relief = u_modes.x > 0.0 && u_mat.y > 0.5 && !water && !isolated && v_box.z >= v_box.x && v_seam.w < 0.5;
+    vec3 flatN = vec3(0.0, 0.0, -1.0), reliefN = flatN;
+    if (relief) {
+        flatN = SurfaceNormal(v_viewpos);
+        reliefN = ReliefNormal(v_viewpos, flatN, albedo);
+    }
+
     // SH_SCENE_QUAD takes the block in every pixel of the quad (its shadow is shared by them) and adds the light only
     // where the other variants enter it.
 #ifdef SH_SCENE_QUAD
@@ -1090,6 +1140,10 @@ void main() {
             }
             beam *= albedo * (1.0 - clamp(v_color.a, 0.0, 1.0));
             beam += lampOwn * shadow;
+            // Both styles of the beam hardly turn with the surface, so the relief scales it instead: by how much more or
+            // less than its wall the bump faces the lamp.
+            if (relief)
+                beam *= clamp((0.3 + max(dot(reliefN, L), 0.0)) / (0.3 + max(dot(flatN, L), 0.0)), 0.45, 1.6);
 #ifdef SH_SCENE_QUAD
             if (beamLit) rgb += beam;
             if (beamLit && u_flMode.z > 0.5) {
@@ -1112,7 +1166,7 @@ void main() {
     }
 #else
     if ((u_lInfo.x > 0.5 || u_lInfo.y > 0.5) && !isolated && !toBlack && v_viewpos.z > 0.0) {
-        vec3 N = SurfaceNormal(v_viewpos);
+        vec3 N = relief ? reliefN : SurfaceNormal(v_viewpos);
         rgb += albedo * MapLights(v_viewpos, N) * (1.0 - clamp(v_color.a, 0.0, 1.0));
     }
 #endif

@@ -213,6 +213,7 @@ private:
     bool scene_prepared_valid_ = false;
     std::unique_ptr<rhi::RayTracer> rt_;
     std::unique_ptr<rhi::RayScene> rt_scene_;
+    scene::RayHistory rt_history_;
     bool rt_failed_ = false;
     std::uint64_t rt_serial_ = 0;
     bool rt_serial_valid_ = false;

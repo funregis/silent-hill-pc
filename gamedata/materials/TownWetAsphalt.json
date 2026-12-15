@@ -1,0 +1,12 @@
+{
+  "description": "The town's streets and the alley, damp from the fog: a blurred sheen on asphalt and paving where they face up. Regions of the town's common ground page (pixels of convert/textures/BG/THR0001F.png: asphalt with its drains and manholes, then the paving) and of the alley's pages; the grass and the planks between them stay dry.",
+  "regions": [
+    {"page": "THR0001F", "rect": [0, 0, 200, 128]},
+    {"page": "THR0001F", "rect": [0, 192, 224, 256]},
+    {"page": "THRWAY2F", "rect": [96, 192, 256, 256]},
+    {"page": "THRWAY4B", "rect": [96, 192, 256, 256]},
+    {"page": "THRWAY5A", "rect": [96, 192, 256, 256]}
+  ],
+  "roughness": 0.38,
+  "wet": 0.3
+}

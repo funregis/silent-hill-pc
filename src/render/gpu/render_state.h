@@ -52,6 +52,7 @@ struct GraphicsSettings {
     int rt_reflections = 0;     // with ray_tracing: reflections on the surfaces gamedata/materials/ make reflect
     int rt_gi = 0;              // with ray_tracing: one bounce of the flashlight (rt_gi)
     int rt_lights = 0;          // with ray_tracing: the map's lights and sun, PBR-lite specular (rt_lights)
+    int surface_relief = 0;     // the lights see the relief drawn in the map's pictures: 0 off, 1 soft, 2 strong
     int extra_lights = 0;       // the lamps lights.json places by hand ("extra"), on every renderer (extra_lights)
 };
 

@@ -33,6 +33,7 @@ layout(set = 0, binding = 1, std140) uniform RtFrame {
     vec4 u_sky;        // rgb: the sky's light on surfaces open to it
     vec4 u_ceilingInfo;   // x: roofs the cells do not draw (lights.json "ceilings")
     vec4 u_ceilings[24];  // per roof: a corner and the two edges from it (view space)
+    vec4 u_history;       // x: 1 = the last frame's results can be read, y: the relief's strength
 };
 
 // A ray from o along d meets one of the roofs the cells do not draw: the sun and the sky do not reach o that way.
@@ -60,6 +61,7 @@ struct Geo {
     uint tex;      // u_tex slot, 0 = white
     uint regions;  // first << 8 | count: the texture rectangles with their own material
     vec4 surface;  // roughness, metalness, reflective, wet (scene materials)
+    uvec2 prev;    // the posed meshes: their vertices of the last traced frame (PastVerts)
 };
 layout(set = 0, binding = 2, scalar) readonly buffer Geos { Geo geos[]; };
 
@@ -78,7 +80,7 @@ struct Light {
     float radius;
     uint flags;  // 1 casts shadows, 2 bounces
     float nearClip;  // shadow rays stop this short of it
-    float pad;
+    int now;         // where the last traced frame's light of this index is in this list, -1 gone
 };
 layout(set = 0, binding = 9, scalar) readonly buffer Lights { Light lights[]; };
 layout(set = 0, binding = 3) uniform sampler2D u_tex[];
@@ -87,6 +89,22 @@ layout(set = 0, binding = 4, rgba16f) uniform writeonly image2D o_gbuf;  // xyz:
 layout(set = 0, binding = 5, rgba16f) uniform writeonly image2D o_shadow;
 layout(set = 0, binding = 6, rgba16f) uniform writeonly image2D o_reflect;
 layout(set = 0, binding = 7, rgba16f) uniform writeonly image2D o_gi;
+// Where each pixel's surface was in the last traced frame, for the denoiser: xy from this pixel to it (pixels), z its
+// view z there, w: 0 not known, 1 it stood still (the camera moved), 2 it moved itself.
+layout(set = 0, binding = 11, rgba16f) uniform writeonly image2D o_motion;
+layout(set = 0, binding = 12, rgba16f) uniform readonly image2D i_prevGbuf;
+// The light each pixel settled on (Reservoir).
+layout(set = 0, binding = 13, rgba32ui) uniform readonly uimage2D i_prevReservoir;
+layout(set = 0, binding = 14, rgba32ui) uniform writeonly uimage2D o_reservoir;
+
+// Per instance of the top level: where it was in the last traced frame (RayInstance).
+struct Inst {
+    vec4 row0, row1, row2;  // mesh space to that frame's view space
+    uint motion;            // RayMotion: 0 the camera's, 1 moved, 2 new, 3 posed (Geo.prev)
+    uint pad0, pad1, pad2;
+};
+layout(set = 0, binding = 10, scalar) readonly buffer Insts { Inst insts[]; };
+layout(buffer_reference, scalar) readonly buffer PastVerts { vec4 v[]; };
 
 // How far a bounce ray looks for the surface that lights this one (within the fog's opaque distance): about 16 m,
 // a room or a stretch of street.
@@ -209,6 +227,10 @@ struct Hit {
     vec4 surface;  // the material at the point (SurfaceAt)
     vec4 texel;  // the texture's texel (white untextured)
     vec4 vcolor; // posed meshes: rgb the lit colour (1 = unmodulated), a how much of the beam it does not take
+    uint inst;   // insts[] record
+    uint prim;
+    vec2 bary;
+    mat4x3 toView;  // mesh space to view space
 };
 
 // The nearest surface along a ray that the raster pass would show: opaque texels, and the solid texels of
@@ -238,6 +260,10 @@ bool Closest(vec3 o, vec3 dir, float tmin, float tmax, out Hit h) {
     mat4x3 o2w = rayQueryGetIntersectionObjectToWorldEXT(rq, true);
     h.n = normalize(mat3(o2w) * cross(b - a, c - a));
     if (dot(h.n, dir) > 0.0) h.n = -h.n;
+    h.inst = uint(rayQueryGetIntersectionInstanceIdEXT(rq, true));
+    h.prim = prim;
+    h.bary = bary;
+    h.toView = o2w;
     h.texel = TexelAt(g, prim, bary);
     h.surface = SurfaceAt(g, prim, bary);
     h.vcolor = vec4(1.0, 1.0, 1.0, 0.0);
@@ -329,23 +355,70 @@ vec3 LightIn(Light L, vec3 q, vec3 n, out vec3 ldir) {
     return L.color.rgb * k * (1.0 - FogAt(dist));
 }
 
+// ReSTIR for the lights beside the strongest one. A pixel remembers the light (and the point of its emitter) it
+// settled on, with the weight that makes one shadow ray stand for all of them, and weighs it against a fresh pick every
+// frame. A light behind a wall gets the weight 0 and stops being picked, so the one ray goes to lights that do reach
+// the pixel. The point is part of the sample: what a ray found for it stays true for the same pixel. Only the pixel's
+// own past is read, never a neighbour's, whose shadows may be others: the estimate stays unbiased where nothing moves.
+struct Reservoir {
+    int light;      // -1: none
+    int strongest;  // the light left out of the choice
+    vec3 point;     // on the unit sphere around the light
+    float weight;
+    float count;  // how many frames it stands for
+};
+const float kReservoirFrames = 6.0;  // lights flicker and characters walk: no pixel trusts its past longer
+Reservoir NoReservoir() { return Reservoir(-1, -1, vec3(0.0, 0.0, 1.0), 0.0, 0.0); }
+Reservoir g_past;
+Reservoir g_kept;
+
+vec2 OctWrap(vec2 v) { return (1.0 - abs(v.yx)) * vec2(v.x >= 0.0 ? 1.0 : -1.0, v.y >= 0.0 ? 1.0 : -1.0); }
+
+uvec4 PackReservoir(Reservoir r) {
+    if (r.light < 0) return uvec4(0u);
+    vec3 n = r.point / (abs(r.point.x) + abs(r.point.y) + abs(r.point.z));
+    vec2 e = n.z >= 0.0 ? n.xy : OctWrap(n.xy);
+    return uvec4(uint(r.light) | (uint(r.strongest) << 8) | (uint(r.count + 0.5) << 16) | (1u << 24),
+                 packSnorm2x16(e), floatBitsToUint(r.weight), 0u);
+}
+
+// The last frame's reservoir with its lights' places in this frame's list.
+Reservoir UnpackReservoir(uvec4 v) {
+    Reservoir r = NoReservoir();
+    if ((v.x >> 24) == 0u) return r;
+    int light = lights[min(v.x & 255u, 31u)].now;
+    int strongest = lights[min((v.x >> 8) & 255u, 31u)].now;
+    if (light < 0 || strongest < 0) return r;
+    vec2 e = unpackSnorm2x16(v.y);
+    vec3 n = vec3(e, 1.0 - abs(e.x) - abs(e.y));
+    if (n.z < 0.0) n.xy = OctWrap(n.xy);
+    r.light = light;
+    r.strongest = strongest;
+    r.point = normalize(n);
+    r.weight = uintBitsToFloat(v.z);
+    r.count = float((v.x >> 16) & 255u);
+    return r;
+}
+
 // The map lights and the sun on a surface at q facing n (o: the ray origin off it): the diffuse light (the caller
 // multiplies it by the albedo) and the specular lobe towards v (zero v: none). The strongest light takes one shadow
 // ray, one more light picked by its share stands for all the others (weighed by its probability), the sun takes one
-// ray over its disc; the denoiser averages the noise. `bounce`: only the lights that bounce.
-void MapLightsAt(vec3 q, vec3 n, vec3 o, vec3 v, vec4 surf, vec3 albedo, bool bounce, inout vec3 diffuse,
-                 inout vec3 spec) {
+// ray over its disc; the denoiser averages the noise. `bounce`: only the lights that bounce. `keep`: the pixel's own
+// surface, whose pick goes through its reservoir (g_past, g_kept) where there are several others to pick from.
+void MapLightsAt(vec3 q, vec3 n, vec3 o, vec3 v, vec4 surf, vec3 albedo, bool bounce, bool keep,
+                 inout vec3 diffuse, inout vec3 spec) {
     if (u_lightInfo.y < 0.5) return;
     bool glossy = surf.x < 0.9 && dot(v, v) > 0.5;
     vec3 f0 = mix(vec3(0.04), albedo, surf.y);
-    int count = min(int(u_lightInfo.x + 0.5), 32);
+    int lightCount = min(int(u_lightInfo.x + 0.5), 32);
     float total = 0.0, best = 0.0;
-    int bi = -1;
-    for (int i = 0; i < count; ++i) {
+    int bi = -1, reaching = 0;
+    for (int i = 0; i < lightCount; ++i) {
         if (bounce && (lights[i].flags & 2u) == 0u) continue;
         vec3 ld;
         float w = Luma(LightIn(lights[i], q, n, ld)) * max(dot(n, ld), 0.0);
         total += w;
+        if (w > 0.0) ++reaching;
         if (w > best) {
             best = w;
             bi = i;
@@ -354,7 +427,7 @@ void MapLightsAt(vec3 q, vec3 n, vec3 o, vec3 v, vec4 surf, vec3 albedo, bool bo
     if (bi >= 0) {
         int pick = -1;
         float pw = 0.0, rest = total - best, acc = 0.0, r = Rand() * rest;
-        for (int i = 0; i < count && rest > 1e-6; ++i) {
+        for (int i = 0; i < lightCount && rest > 1e-6; ++i) {
             if (i == bi || (bounce && (lights[i].flags & 2u) == 0u)) continue;
             vec3 ld;
             float w = Luma(LightIn(lights[i], q, n, ld)) * max(dot(n, ld), 0.0);
@@ -365,15 +438,34 @@ void MapLightsAt(vec3 q, vec3 n, vec3 o, vec3 v, vec4 surf, vec3 albedo, bool bo
                 break;
             }
         }
+        float pickWeight = pick >= 0 ? rest / pw : 0.0;
+        vec3 pickPoint = RandUnit();
+        bool reuse = keep && pick >= 0 && reaching > 2;
+        float count = 1.0;
+        if (reuse && g_past.light >= 0 && g_past.light < lightCount && g_past.strongest == bi && g_past.light != bi) {
+            vec3 ld;
+            float target = Luma(LightIn(lights[g_past.light], q, n, ld)) * max(dot(n, ld), 0.0);
+            float past = min(g_past.count, kReservoirFrames);
+            float share = target * g_past.weight * past;
+            float sum = rest + share;
+            count += past;
+            if (share > 0.0 && Rand() * sum < share) {
+                pick = g_past.light;
+                pickPoint = g_past.point;
+                pw = target;
+            }
+            pickWeight = sum / (count * pw);
+        }
         for (int s = 0; s < 2; ++s) {
             int i = s == 0 ? bi : pick;
             if (i < 0) break;
-            float weight = s == 0 ? 1.0 : rest / pw;
+            float weight = s == 0 ? 1.0 : pickWeight;
             Light L = lights[i];
             vec3 ld;
             vec3 c = LightIn(L, q, n, ld) * weight;
-            vec3 vis = (L.flags & 1u) != 0u ? ShadowRayNear(o, L.pos.xyz + RandUnit() * L.radius, L.nearClip)
-                                             : vec3(1.0);
+            vec3 at = s == 0 ? RandUnit() : pickPoint;
+            vec3 vis = (L.flags & 1u) != 0u ? ShadowRayNear(o, L.pos.xyz + at * L.radius, L.nearClip) : vec3(1.0);
+            if (s == 1 && reuse) g_kept = Reservoir(i, bi, pickPoint, Luma(vis) > 0.0 ? pickWeight : 0.0, count);
             diffuse += c * max(dot(n, ld), 0.0) * vis;
             if (glossy) spec += c * Ggx(n, v, ld, surf.x, f0) * vis;
         }
@@ -407,7 +499,8 @@ vec3 Radiance(Hit h) {
                    ShadowRay(h.p + h.n * (0.5 + 0.002 * h.p.z), u_lens.xyz);
     }
     vec3 lit2 = vec3(0.0), spec = vec3(0.0);
-    MapLightsAt(h.p, h.n, h.p + h.n * (0.5 + 0.002 * h.p.z), vec3(0.0), h.surface, albedo, false, lit2, spec);
+    MapLightsAt(h.p, h.n, h.p + h.n * (0.5 + 0.002 * h.p.z), vec3(0.0), h.surface, albedo, false, false, lit2,
+                spec);
     return rgb + albedo * lit2;
 }
 
@@ -458,7 +551,103 @@ vec3 LensPoint(vec3 lens, vec3 beam, float radius) {
     return lens + (u * cos(a) + v * sin(a)) * r;
 }
 
+// The relief drawn in a map surface's picture (surface_relief): its light and dark texels read as heights, which tilt the
+// normal the lights see. The twin of scene.frag's ReliefNormal.
+float HeightAt(uint tex, ivec2 size, vec2 q, vec2 lo, vec2 hi, float centre) {
+    vec2 p = clamp(q, lo + 0.5, hi + 0.5) - 0.5;
+    ivec2 b = ivec2(floor(p));
+    vec2 f = p - vec2(b);
+    float sum = 0.0, cov = 0.0;
+    for (int i = 0; i < 4; ++i) {
+        ivec2 o = ivec2(i & 1, i >> 1);
+        float w = (o.x == 1 ? f.x : 1.0 - f.x) * (o.y == 1 ? f.y : 1.0 - f.y);
+        vec4 c = texelFetch(u_tex[nonuniformEXT(tex)], clamp(b + o, ivec2(0), size - 1), 0);
+        if (c.a < 0.25) continue;
+        sum += Luma(c.rgb) * w;
+        cov += w;
+    }
+    return cov > 0.01 ? mix(centre, sum / cov, min(cov, 1.0)) : centre;
+}
+
+// `pixel`: the size of a pixel at the surface, in view units.
+vec3 ReliefNormal(Hit h, float pixel) {
+    Geo g = geos[h.geo];
+    if (u_history.y <= 0.0 || (g.flags & (kTextured | kPrelit | kWater)) != kTextured) return h.n;
+    uvec3 t = TriIndices(g, h.prim);
+    Verts vb = Verts(g.vtx);
+    uint bx = t.x * kVertexFloats + 9u;
+    vec4 box = vec4(vb.f[bx], vb.f[bx + 1u], vb.f[bx + 2u], vb.f[bx + 3u]);
+    if (box.z < box.x) return h.n;
+    ivec2 isz = textureSize(u_tex[nonuniformEXT(g.tex)], 0);
+    vec2 size = vec2(isz);
+    vec2 ua = VertUv(vb, t.x) * size, ub = VertUv(vb, t.y) * size, uc = VertUv(vb, t.z) * size;
+    vec3 a = VertPos(vb, t.x), b = VertPos(vb, t.y), c = VertPos(vb, t.z);
+    vec3 e1 = mat3(h.toView) * (b - a), e2 = mat3(h.toView) * (c - a);
+    vec2 d1 = ub - ua, d2 = uc - ua;
+    float det = d1.x * d2.y - d2.x * d1.y;
+    if (abs(det) < 1e-6) return h.n;
+    vec3 tu = (e1 * d2.y - e2 * d1.y) / det, tv = (e2 * d1.x - e1 * d2.x) / det;  // view units per texel
+    float lu = length(tu), lv = length(tv);
+    if (lu < 1e-6 || lv < 1e-6) return h.n;
+    // An upscaled picture has several texels where the original had one.
+    float stride = max(1.0, size.x / 256.0);
+    float fade = 1.0 - smoothstep(0.6, 1.6, pixel / (min(lu, lv) * stride));
+    if (fade <= 0.0) return h.n;
+    vec2 q = ua * (1.0 - h.bary.x - h.bary.y) + ub * h.bary.x + uc * h.bary.y - 0.5;
+    vec2 lo = floor(box.xy * size), hi = max(lo, floor(box.zw * size) - 1.0);
+    float centre = Luma(h.texel.rgb);
+    float l = HeightAt(g.tex, isz, q - vec2(stride, 0.0), lo, hi, centre);
+    float r = HeightAt(g.tex, isz, q + vec2(stride, 0.0), lo, hi, centre);
+    float d = HeightAt(g.tex, isz, q - vec2(0.0, stride), lo, hi, centre);
+    float u = HeightAt(g.tex, isz, q + vec2(0.0, stride), lo, hi, centre);
+    vec2 slope = clamp(vec2((r - l) / (r + l + 0.12), (u - d) / (u + d + 0.12)), vec2(-0.6), vec2(0.6));
+    return normalize(h.n - (tu / lu * slope.x + tv / lv * slope.y) * (u_history.y * fade));
+}
+
+// Where the surface of the pixel with the centre `centre` was in the last traced frame (o_motion).
+vec4 MotionOf(Hit h, vec2 centre) {
+    if (u_history.x < 0.5) return vec4(0.0);
+    Inst m = insts[h.inst];
+    if (m.motion == 2u) return vec4(0.0);
+    vec3 q;
+    if (m.motion == 0u) {
+        q = (u_prevFromCur * vec4(h.p, 1.0)).xyz;
+    } else {
+        Geo g = geos[h.geo];
+        uvec3 t = TriIndices(g, h.prim);
+        vec3 w = vec3(1.0 - h.bary.x - h.bary.y, h.bary);
+        if (m.motion == 3u) {
+            PastVerts pv = PastVerts(g.prev);
+            vec4 a = pv.v[t.x], b = pv.v[t.y], c = pv.v[t.z];
+            if (min(a.w, min(b.w, c.w)) < 0.5) return vec4(0.0);
+            q = a.xyz * w.x + b.xyz * w.y + c.xyz * w.z;
+        } else {
+            Verts vb = Verts(g.vtx);
+            vec4 l = vec4(VertPos(vb, t.x) * w.x + VertPos(vb, t.y) * w.y + VertPos(vb, t.z) * w.z, 1.0);
+            q = vec3(dot(m.row0, l), dot(m.row1, l), dot(m.row2, l));
+        }
+    }
+    if (q.z <= 1.0) return vec4(0.0);
+    vec2 r = q.xy / q.z;
+    vec2 at = vec2((r.x - u_prevPixelRay.y) / u_prevPixelRay.x, (r.y - u_prevPixelRay.w) / u_prevPixelRay.z);
+    return vec4(at - centre, q.z, m.motion == 0u ? 1.0 : 2.0);
+}
+
+// The reservoir of the same surface in the last frame.
+Reservoir PastReservoir(vec4 motion, vec2 centre, vec3 n) {
+    if (motion.w < 0.5) return NoReservoir();
+    ivec2 pp = ivec2(floor(centre + motion.xy));
+    ivec2 lo = ivec2(u_viewport.xy), hi = lo + ivec2(u_viewport.zw) - 1;
+    if (any(lessThan(pp, lo)) || any(greaterThan(pp, hi))) return NoReservoir();
+    vec4 pg = imageLoad(i_prevGbuf, pp);
+    if (pg.w <= 0.0 || abs(pg.w - motion.z) > 4.0 + 0.02 * motion.z) return NoReservoir();
+    if (motion.w < 1.5 && dot(pg.xyz, mat3(u_prevFromCur) * n) < 0.9) return NoReservoir();
+    return UnpackReservoir(imageLoad(i_prevReservoir, pp));
+}
+
 void main() {
+    g_past = NoReservoir();
+    g_kept = NoReservoir();
     ivec2 px = ivec2(gl_GlobalInvocationID.xy) + ivec2(u_viewport.xy);
     if (gl_GlobalInvocationID.x >= uint(u_viewport.z) || gl_GlobalInvocationID.y >= uint(u_viewport.w)) return;
     g_seed = uint(px.x) * 1973u + uint(px.y) * 9277u + uint(u_effects.w) * 26699u;
@@ -470,10 +659,16 @@ void main() {
         imageStore(o_shadow, px, vec4(1.0, 1.0, 1.0, 0.0));
         imageStore(o_reflect, px, vec4(0.0));
         imageStore(o_gi, px, vec4(0.0));
+        imageStore(o_motion, px, vec4(0.0));
+        imageStore(o_reservoir, px, uvec4(0u));
         return;
     }
     vec3 p = h.p, n = h.n;
     imageStore(o_gbuf, px, vec4(n, p.z));
+    vec4 motion = MotionOf(h, c);
+    imageStore(o_motion, px, motion);
+    // The normal the lights see; what is the same surface, and where rays may start, stays the plain one's.
+    vec3 ns = ReliefNormal(h, abs(u_pixelRay.x) * p.z);
     Geo g = geos[h.geo];
     // Off the surface along its normal, more with distance (float precision of far surfaces).
     vec3 o = p + n * (0.5 + 0.002 * p.z);
@@ -512,7 +707,10 @@ void main() {
             vec3 fresnel = f0 + (1.0 - f0) * pow(1.0 - cosv, 5.0);
             // No ray reaches past the fog's opaque distance: what lies there is fog.
             float tmax = max(u_ambient.w - dp, 0.0);
-            vec3 rd = Lobe(reflect(dir, n), n, rough);
+            // Water fills the relief: the mirror sees a third of it.
+            vec3 mirror = reflect(dir, normalize(mix(n, ns, 0.35)));
+            if (dot(mirror, n) <= 0.02) mirror = reflect(dir, n);
+            vec3 rd = Lobe(mirror, n, rough);
             Hit r;
             vec3 seen = u_fog.rgb;
             if (tmax > 1.0 && Closest(o, rd, 0.0, tmax, r)) seen = Fogged(Radiance(r), dp, r.t);
@@ -529,17 +727,19 @@ void main() {
     if (u_lightInfo.y > 0.5) {
         vec3 albedo = min(h.texel.rgb * h.vcolor.rgb, vec3(1.0));
         vec3 spec = vec3(0.0);
-        MapLightsAt(p, n, o, -dir, h.surface, albedo, false, lit, spec);
+        g_past = PastReservoir(motion, c, n);
+        MapLightsAt(p, ns, o, -dir, h.surface, albedo, false, true, lit, spec);
         if (u_beam.w > 0.5 && h.surface.x < 0.9 && (g.flags & kBlendMask) == 0u) {
             vec3 l = normalize(u_lens.xyz - p);
             vec3 beam = BeamAt(p, n);
             vec3 f0 = mix(vec3(0.04), albedo, h.surface.y);
-            spec += beam * light * Ggx(n, -dir, l, h.surface.x, f0) / max(dot(n, l), 0.25);
+            spec += beam * light * Ggx(ns, -dir, l, h.surface.x, f0) / max(dot(ns, l), 0.25);
         }
         float gloss = max(h.surface.z, h.surface.w * smoothstep(0.7, 0.95, dot(n, normalize(u_up.xyz))));
         if ((g.flags & kBlendMask) == 0u || (g.flags & kWater) != 0u) refl += spec * min(gloss * 2.0, 1.0);
     }
     imageStore(o_reflect, px, vec4(refl, p.z));
+    imageStore(o_reservoir, px, PackReservoir(g_kept));
 
     // One bounce of the flashlight: a cosine-weighted ray finds the surface that faces this one; what the beam
     // lights there (its texture times the beam, where a shadow ray reaches the lens) is the light it sends here,
@@ -562,7 +762,7 @@ void main() {
             if (max(beam.r, max(beam.g, beam.b)) > 0.002)
                 sent = q.texel.rgb * beam * (1.0 - clamp(q.vcolor.a, 0.0, 1.0)) * ShadowRay(qo, u_lens.xyz);
             vec3 qlit = vec3(0.0), qspec = vec3(0.0);
-            MapLightsAt(q.p, q.n, qo, vec3(0.0), q.surface, q.texel.rgb, true, qlit, qspec);
+            MapLightsAt(q.p, q.n, qo, vec3(0.0), q.surface, q.texel.rgb, true, false, qlit, qspec);
             sent += q.texel.rgb * qlit;
             float near = 1.0 - FogAt(dp);
             float keep = near > 1e-3 ? clamp((1.0 - FogAt(dp + q.t)) / near, 0.0, 1.0) : 0.0;

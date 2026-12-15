@@ -377,6 +377,11 @@ void describe_scene_lights(const scene::Frame& frame, float fog_far, bool traced
 }
 }  // namespace
 
+namespace {
+// How far the relief of a picture tilts the normal (surface_relief: 0 off, 1 soft, 2 strong).
+float relief_strength(int setting) { return setting <= 0 ? 0.0f : (setting == 1 ? 0.7f : 1.3f); }
+}  // namespace
+
 void SplitRenderer::trace_frame(rhi::CommandList& cmd, const scene::View& view) {
     scene::Frame& frame = scene::current_frame();
     rt_serial_ = frame.serial;
@@ -395,7 +400,7 @@ void SplitRenderer::trace_frame(rhi::CommandList& cmd, const scene::View& view) 
     }
     if (!rt_ || !scene_) return;
     close_pass(cmd);
-    scene_->ray_scene(frame, rt_scene_.get());
+    scene_->ray_scene(frame, rt_scene_.get(), &rt_history_);
     if (auto r = rt_->build(*rt_scene_); !r) {
         static int s_logs = 0;
         if (s_logs++ < 4) SH_WARN("[RT] build: %s", r.error().c_str());
@@ -407,6 +412,7 @@ void SplitRenderer::trace_frame(rhi::CommandList& cmd, const scene::View& view) 
     rv.reflections = g.rt_reflections != 0;
     rv.gi = g.rt_gi != 0;
     rv.lights = g.rt_lights != 0;
+    rv.relief = relief_strength(g.surface_relief);
     if (rv.shadows || rv.reflections || rv.gi || rv.lights) {
         const DrawTarget& t = pass_->target;
         rv.target = t.color;
@@ -683,7 +689,7 @@ void SplitRenderer::draw_scene(rhi::CommandList& cmd, const Split& split) {
     view.fs = d.fs;
     view.fog = d.fog;
     view.fog_ramp = owner_.prims().fogRamp();
-    view.fs.modes[0] = 0.0f;
+    view.fs.modes[0] = relief_strength(render::graphics().surface_relief);
     view.fs.rgbaFb[3] = 0.0f;  // the scene has its own cutout; foliage_edge is a PS1-prim input
     // The flashlight's map, or a map light's (it is off then): the scene shader shades that light through it.
     if (d.shadow || owner_.shadow().shadowed_light() >= 0) {

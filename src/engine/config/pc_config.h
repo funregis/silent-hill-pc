@@ -100,6 +100,7 @@ struct Settings {
     int rtReflections;     // ray_tracing: reflections of reflective materials, fog per ray (RENDER.md section 11)
     int rtGi;              // ray_tracing: one bounce of the flashlight, darkness kept (RENDER.md section 11)
     int rtLights;          // ray_tracing: the map's lights and sun, GGX specular (RENDER.md section 10)
+    int surfaceRelief;     // the lights see the relief drawn in the map's pictures (RENDER.md section 10)
     int extraLights;       // lights.json lamps marked "extra", every renderer (RENDER.md 7.16)
     int postProcess;
     int fxaa;

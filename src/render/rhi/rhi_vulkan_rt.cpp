@@ -8,6 +8,8 @@
 #include "render/rhi/shaders/embedded.h"
 
 #include <algorithm>
+#include <cmath>
+#include <cstddef>
 #include <cstring>
 #include <string>
 #include <unordered_map>
@@ -66,6 +68,8 @@ struct Slot {
     Buf frame;  // the RtFrame block
     Buf regions;  // rt_trace.comp Region: the texture rectangles with their own material
     Buf lights;   // rt_trace.comp Light: the frame's map lights
+    Buf motion;   // rt_trace.comp Inst: where each instance was in the last traced frame
+    Buf posed;    // the posed meshes' vertices of the last traced frame
     VkDescriptorPool pool = VK_NULL_HANDLE;
     bool built = false;  // build() ran in this slot's current frame
 };
@@ -79,8 +83,17 @@ struct GeoRecord {
     std::uint32_t tex;
     std::uint32_t regions;  // first << 8 | count (RayGeometry regionFirst, regionCount)
     float surface[4];
+    std::uint32_t prev[2];  // the posed meshes: the address of their vertices of the last traced frame
 };
-static_assert(sizeof(GeoRecord) == 48);
+static_assert(sizeof(GeoRecord) == 56);
+
+// rt_trace.comp Inst, scalar layout, in the order of the top level's instances.
+struct InstRecord {
+    float previous[12];
+    std::uint32_t motion;  // RayMotion
+    std::uint32_t pad[3];
+};
+static_assert(sizeof(InstRecord) == 64);
 
 // The RtFrame block of the compute shaders, std140.
 struct FrameBlock {
@@ -105,6 +118,7 @@ struct FrameBlock {
     float sky[4];
     float ceilingInfo[4];  // x: roofs
     float ceilings[3 * kMaxRayCeilings][4];
+    float history[4];  // x: 1 = the last frame's results can be read, y: the relief's strength
 };
 
 // rt_trace.comp Light, scalar layout.
@@ -115,10 +129,10 @@ struct LightRecord {
     float radius;
     std::uint32_t flags;  // 1 casts shadows, 2 bounces
     float nearClip;
-    float pad;
+    std::int32_t now;  // where the last traced frame's light of this index is in this frame's list, -1 gone
 };
 static_assert(sizeof(LightRecord) == 64);
-static_assert(sizeof(FrameBlock) == 848 + 16 + 16 * 3 * kMaxRayCeilings);
+static_assert(sizeof(FrameBlock) == 848 + 16 + 16 * 3 * kMaxRayCeilings + 16);
 
 struct Image {
     VkImage image = VK_NULL_HANDLE;
@@ -157,11 +171,16 @@ struct RayTracer::Impl {
     std::array<Image, 2> gbuf;  // by frame parity: this frame's and the last frame's
     std::array<Image, kSignals> raw, tmp, tmp2, out;
     std::array<std::array<Image, kSignals>, 2> hist;
+    std::array<Image, 2> moments;    // the signals' mean squared luminance over the history, by frame parity
+    std::array<Image, 3> variance;   // how noisy each signal still is, from pass to pass
+    std::array<Image, 2> reservoir;  // the light each pixel settled on (ReSTIR), by frame parity
+    Image motion;                    // where each pixel's surface was in the last traced frame
     std::array<TextureH, kSignals> outTex;
     std::uint32_t parity = 0;
     bool haveHistory = false;
     std::array<double, 12> prevCamera{};
     std::array<float, 4> prevPixelRay{}, prevViewport{};
+    std::vector<std::array<double, 3>> prevLights;  // the last traced frame's map lights, world space
 
     explicit Impl(Device& d) : device(d) {}
 
@@ -177,6 +196,10 @@ struct RayTracer::Impl {
             t = {};
         }
         for (Image& i : gbuf) destroyImage(i);
+        for (Image& i : moments) destroyImage(i);
+        for (Image& i : variance) destroyImage(i);
+        for (Image& i : reservoir) destroyImage(i);
+        destroyImage(motion);
         for (auto* set : {&raw, &tmp, &tmp2, &out, &hist[0], &hist[1]})
             for (Image& i : *set) destroyImage(i);
         width = height = 0;
@@ -198,6 +221,8 @@ struct RayTracer::Impl {
             freeBuf(s.frame);
             freeBuf(s.regions);
             freeBuf(s.lights);
+            freeBuf(s.motion);
+            freeBuf(s.posed);
             if (s.pool) vkDestroyDescriptorPool(vk.device, s.pool, nullptr);
         }
         for (auto& [key, b] : kept) destroyBlas(b);
@@ -399,7 +424,8 @@ struct RayTracer::Impl {
 
     Result<void> build(const RayScene& scene);
     Result<void> createPipelines();
-    Result<Image> makeImage(VkCommandBuffer cmd, std::uint32_t w, std::uint32_t h, VkImageLayout layout, float clear);
+    Result<Image> makeImage(VkCommandBuffer cmd, std::uint32_t w, std::uint32_t h, VkImageLayout layout, float clear,
+                            VkFormat format = VK_FORMAT_R16G16B16A16_SFLOAT);
     Result<void> ensureTargets(VkCommandBuffer cmd, std::uint32_t w, std::uint32_t h);
     Result<Results> trace(const View& view);
 };
@@ -501,6 +527,12 @@ Result<void> RayTracer::Impl::build(const RayScene& scene) {
     // The shaders' records: each mesh's ranges in order, so a hit's record is its instance's first plus its geometry
     // index; the textures they sample get slots of the sampler array.
     std::vector<std::uint32_t> meshRecord(scene.meshes.size(), 0);
+    VkDeviceSize posedBytes = 0;
+    for (const RayMesh& m : scene.meshes) posedBytes += m.previous.size() * sizeof(m.previous[0]);
+    if (posedBytes > 0) {
+        if (auto r = ensure(s.posed, posedBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true); !r) return r;
+    }
+    VkDeviceSize posedAt = 0;
     std::vector<GeoRecord> records;
     std::unordered_map<std::uint32_t, std::uint32_t> texSlot;
     s.textures.assign(1, white.view);
@@ -508,8 +540,17 @@ Result<void> RayTracer::Impl::build(const RayScene& scene) {
         const RayMesh& m = scene.meshes[i];
         meshRecord[i] = static_cast<std::uint32_t>(records.size());
         const VkDeviceAddress vb = bufferAddress(m.vertices), ib = bufferAddress(m.indices);
+        VkDeviceAddress past = 0;
+        if (!m.previous.empty()) {
+            const std::size_t bytes = m.previous.size() * sizeof(m.previous[0]);
+            std::memcpy(static_cast<std::byte*>(s.posed.mapped) + posedAt, m.previous.data(), bytes);
+            past = s.posed.address + posedAt;
+            posedAt += bytes;
+        }
         for (const RayGeometry& g : m.geometries) {
             GeoRecord r{};
+            r.prev[0] = static_cast<std::uint32_t>(past);
+            r.prev[1] = static_cast<std::uint32_t>(past >> 32);
             r.vtx[0] = static_cast<std::uint32_t>(vb);
             r.vtx[1] = static_cast<std::uint32_t>(vb >> 32);
             r.idx[0] = static_cast<std::uint32_t>(ib);
@@ -536,6 +577,7 @@ Result<void> RayTracer::Impl::build(const RayScene& scene) {
             records.push_back(r);
         }
     }
+    if (posedAt > 0) vmaFlushAllocation(vk.allocator, s.posed.alloc, 0, VK_WHOLE_SIZE);
     const VkDeviceSize recBytes = std::max<std::size_t>(records.size(), 1) * sizeof(GeoRecord);
     if (auto r = ensure(s.geos, recBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true); !r) return r;
     if (!records.empty()) std::memcpy(s.geos.mapped, records.data(), records.size() * sizeof(GeoRecord));
@@ -548,6 +590,8 @@ Result<void> RayTracer::Impl::build(const RayScene& scene) {
 
     std::vector<VkAccelerationStructureInstanceKHR> inst;
     inst.reserve(scene.instances.size());
+    std::vector<InstRecord> moves;
+    moves.reserve(scene.instances.size());
     for (const RayInstance& ri : scene.instances) {
         if (ri.mesh >= meshAddress.size()) continue;
         if (!meshAddress[ri.mesh]) {
@@ -561,9 +605,19 @@ Result<void> RayTracer::Impl::build(const RayScene& scene) {
         in.flags = VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR;
         in.accelerationStructureReference = meshAddress[ri.mesh];
         inst.push_back(in);
+        InstRecord mv{};
+        std::memcpy(mv.previous, ri.previous.data(), sizeof mv.previous);
+        mv.motion = static_cast<std::uint32_t>(ri.motion);
+        moves.push_back(mv);
         stats.triangles += meshTriangles[ri.mesh];
     }
     stats.instances = static_cast<std::uint32_t>(inst.size());
+    if (auto r = ensure(s.motion, std::max<std::size_t>(moves.size(), 1) * sizeof(InstRecord),
+                        VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true);
+        !r)
+        return r;
+    if (!moves.empty()) std::memcpy(s.motion.mapped, moves.data(), moves.size() * sizeof(InstRecord));
+    vmaFlushAllocation(vk.allocator, s.motion.alloc, 0, VK_WHOLE_SIZE);
     const VkDeviceSize instBytes = std::max<std::size_t>(inst.size(), 1) * sizeof(VkAccelerationStructureInstanceKHR);
     if (auto r =
             ensure(s.instances, instBytes, VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR, true);
@@ -686,11 +740,11 @@ void computeBarrier(VkCommandBuffer cmd) {
 }  // namespace
 
 Result<Image> RayTracer::Impl::makeImage(VkCommandBuffer cmd, std::uint32_t w, std::uint32_t h, VkImageLayout layout,
-                                         float clear) {
+                                         float clear, VkFormat format) {
     Image img;
     VkImageCreateInfo info{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
     info.imageType = VK_IMAGE_TYPE_2D;
-    info.format = VK_FORMAT_R16G16B16A16_SFLOAT;
+    info.format = format;
     info.extent = {w, h, 1};
     info.mipLevels = 1;
     info.arrayLayers = 1;
@@ -709,7 +763,7 @@ Result<Image> RayTracer::Impl::makeImage(VkCommandBuffer cmd, std::uint32_t w, s
     v.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
     vkCreateImageView(vk.device, &v, nullptr, &img.view);
     imageBarrier(cmd, img.image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
-    const VkClearColorValue c{{clear, clear, clear, clear}};
+    const VkClearColorValue c{{clear, clear, clear, clear}};  // the integer images are cleared to 0, the same bits
     const VkImageSubresourceRange range{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
     vkCmdClearColorImage(cmd, img.image, VK_IMAGE_LAYOUT_GENERAL, &c, 1, &range);
     imageBarrier(cmd, img.image, VK_IMAGE_LAYOUT_GENERAL, layout);
@@ -731,6 +785,16 @@ Result<void> RayTracer::Impl::ensureTargets(VkCommandBuffer cmd, std::uint32_t w
     };
     for (Image& i : gbuf)
         if (auto r = make(i, VK_IMAGE_LAYOUT_GENERAL); !r) return r;
+    for (Image& i : moments)
+        if (auto r = make(i, VK_IMAGE_LAYOUT_GENERAL); !r) return r;
+    for (Image& i : variance)
+        if (auto r = make(i, VK_IMAGE_LAYOUT_GENERAL); !r) return r;
+    if (auto r = make(motion, VK_IMAGE_LAYOUT_GENERAL); !r) return r;
+    for (Image& i : reservoir) {
+        auto r = makeImage(cmd, w, h, VK_IMAGE_LAYOUT_GENERAL, 0.0f, VK_FORMAT_R32G32B32A32_UINT);
+        if (!r) return Result<void>::fail(r.error());
+        i = r.value();
+    }
     for (auto* set : {&raw, &tmp, &tmp2, &hist[0], &hist[1]})
         for (Image& i : *set)
             if (auto r = make(i, VK_IMAGE_LAYOUT_GENERAL); !r) return r;
@@ -761,12 +825,14 @@ Result<void> RayTracer::Impl::createPipelines() {
         {2, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, cs, nullptr},
         {8, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, cs, nullptr},
         {9, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, cs, nullptr},
+        {10, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, cs, nullptr},
         {3, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, kMaxTextures, cs, nullptr},
     };
     for (std::uint32_t i = 4; i < 4 + 1 + kSignals; ++i)
         tb.push_back({i, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1, cs, nullptr});
+    for (std::uint32_t i = 11; i <= 14; ++i) tb.push_back({i, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1, cs, nullptr});
     std::vector<VkDescriptorSetLayoutBinding> db = {{0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, cs, nullptr}};
-    for (std::uint32_t i = 1; i <= 11; ++i) db.push_back({i, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1, cs, nullptr});
+    for (std::uint32_t i = 1; i <= 16; ++i) db.push_back({i, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1, cs, nullptr});
     if (setLayout(tb, &traceLayout) != VK_SUCCESS || setLayout(db, &denoiseLayout) != VK_SUCCESS)
         return Result<void>::fail("ray tracing: descriptor set layouts");
     const VkPushConstantRange push{cs, 0, 16};
@@ -809,9 +875,9 @@ Result<void> RayTracer::Impl::createPipelines() {
         const VkDescriptorPoolSize sizes[] = {
             {VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 2},
             {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 8},
-            {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 6},
+            {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 8},
             {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, kMaxTextures},
-            {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 64},
+            {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 96},
         };
         VkDescriptorPoolCreateInfo pi{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
         pi.maxSets = 8;
@@ -851,7 +917,11 @@ Result<RayTracer::Results> RayTracer::Impl::trace(const View& view) {
         for (int k = 0; k < 3; ++k) t -= m[r * 4 + k] * c[static_cast<std::size_t>(k * 4 + 3)];
         m[r * 4 + 3] = t;
     }
-    const bool reset = !haveHistory || view.viewport != prevViewport || view.pixelRay != prevPixelRay;
+    // The pixel rays' offsets change every frame with the temporal pass's jitter and their scale with the field of view:
+    // the reprojection takes both (prevPixelRay), so neither drops the history. Only a jump of the scale does.
+    auto rescaled = [](float a, float b) { return std::abs(a - b) > 0.1f * std::abs(b); };
+    const bool reset = !haveHistory || view.viewport != prevViewport ||
+                       rescaled(view.pixelRay[0], prevPixelRay[0]) || rescaled(view.pixelRay[2], prevPixelRay[2]);
 
     FrameBlock fb{};
     for (int r = 0; r < 3; ++r)
@@ -886,7 +956,10 @@ Result<RayTracer::Results> RayTracer::Impl::trace(const View& view) {
         std::fill(std::begin(fb.sunDir), std::end(fb.sunDir), 0.0f);
         std::fill(std::begin(fb.sky), std::end(fb.sky), 0.0f);
     }
+    fb.history[0] = reset ? 0.0f : 1.0f;
+    fb.history[1] = view.relief;
     std::array<LightRecord, kMaxRayLights> lightRecs{};
+    for (LightRecord& r : lightRecs) r.now = -1;
     for (std::size_t i = 0; i < lightCount; ++i) {
         const View::Light& l = view.mapLights[i];
         LightRecord& r = lightRecs[i];
@@ -897,6 +970,30 @@ Result<RayTracer::Results> RayTracer::Impl::trace(const View& view) {
         r.nearClip = l.nearClip;
         r.flags = (l.shadows ? 1u : 0u) | (l.gi ? 2u : 0u);
     }
+    // The list is sorted by distance, so a light's index changes as the camera moves: each of the last frame's lights
+    // is found again by its place in the world (within a quarter of a metre, for the ones that are carried).
+    std::vector<std::array<double, 3>> lightsNow(lightCount, {0.0, 0.0, 0.0});
+    for (std::size_t i = 0; i < lightCount; ++i) {
+        const auto& q = view.mapLights[i].position;
+        for (std::size_t k = 0; k < 3; ++k)
+            for (std::size_t r = 0; r < 3; ++r) lightsNow[i][k] += c[r * 4 + k] * (double(q[r]) - c[r * 4 + 3]);
+    }
+    std::array<bool, kMaxRayLights> taken{};
+    for (std::size_t j = 0; j < prevLights.size() && j < kMaxRayLights; ++j) {
+        double best = 64.0 * 64.0;
+        for (std::size_t i = 0; i < lightCount; ++i) {
+            double d2 = 0;
+            for (std::size_t k = 0; k < 3; ++k) {
+                const double d = lightsNow[i][k] - prevLights[j][k];
+                d2 += d * d;
+            }
+            if (taken[i] || d2 >= best) continue;
+            best = d2;
+            lightRecs[j].now = static_cast<std::int32_t>(i);
+        }
+        if (lightRecs[j].now >= 0) taken[static_cast<std::size_t>(lightRecs[j].now)] = true;
+    }
+    prevLights = std::move(lightsNow);
     if (auto r = ensure(s.lights, sizeof lightRecs, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true); !r)
         return Result<Results>::fail(r.error());
     std::memcpy(s.lights.mapped, lightRecs.data(), sizeof lightRecs);
@@ -929,11 +1026,12 @@ Result<RayTracer::Results> RayTracer::Impl::trace(const View& view) {
     const std::uint32_t cur = parity, prev = parity ^ 1u;
     std::vector<VkWriteDescriptorSet> writes;
     std::vector<VkDescriptorImageInfo> images;
-    images.reserve(kMaxTextures + 64);
+    images.reserve(kMaxTextures + 128);
     const VkDescriptorBufferInfo frameInfo{s.frame.buffer, 0, sizeof fb};
     const VkDescriptorBufferInfo geoInfo{s.geos.buffer, 0, VK_WHOLE_SIZE};
     const VkDescriptorBufferInfo regionInfo{s.regions.buffer, 0, VK_WHOLE_SIZE};
     const VkDescriptorBufferInfo lightInfo{s.lights.buffer, 0, VK_WHOLE_SIZE};
+    const VkDescriptorBufferInfo motionInfo{s.motion.buffer, 0, VK_WHOLE_SIZE};
     VkWriteDescriptorSetAccelerationStructureKHR asInfo{
         VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET_ACCELERATION_STRUCTURE_KHR};
     asInfo.accelerationStructureCount = 1;
@@ -947,12 +1045,13 @@ Result<RayTracer::Results> RayTracer::Impl::trace(const View& view) {
         writes.push_back(w);
         return &writes.back();
     };
-    writes.reserve(64);
+    writes.reserve(128);
     write(sets[0], 0, VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR)->pNext = &asInfo;
     write(sets[0], 1, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER)->pBufferInfo = &frameInfo;
     write(sets[0], 2, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER)->pBufferInfo = &geoInfo;
     write(sets[0], 8, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER)->pBufferInfo = &regionInfo;
     write(sets[0], 9, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER)->pBufferInfo = &lightInfo;
+    write(sets[0], 10, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER)->pBufferInfo = &motionInfo;
     const std::size_t texBase = images.size();
     for (std::uint32_t i = 0; i < kMaxTextures; ++i)
         images.push_back(
@@ -968,6 +1067,10 @@ Result<RayTracer::Results> RayTracer::Impl::trace(const View& view) {
     };
     storage(sets[0], 4, gbuf[cur]);
     for (std::uint32_t i = 0; i < kSignals; ++i) storage(sets[0], 5 + i, raw[i]);
+    storage(sets[0], 11, motion);
+    storage(sets[0], 12, gbuf[prev]);
+    storage(sets[0], 13, reservoir[prev]);
+    storage(sets[0], 14, reservoir[cur]);
     // Denoise passes: temporal (raw + last history -> history), a-trous 1 (history -> tmp), 2 (tmp -> tmp2),
     // 3 (tmp2 -> the results).
     const std::array<const std::array<Image, kSignals>*, 4> ins{&raw, &hist[cur], &tmp, &tmp2};
@@ -977,6 +1080,12 @@ Result<RayTracer::Results> RayTracer::Impl::trace(const View& view) {
         write(set, 0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER)->pBufferInfo = &frameInfo;
         storage(set, 1, gbuf[cur]);
         storage(set, 2, gbuf[prev]);
+        storage(set, 12, motion);
+        storage(set, 13, moments[prev]);
+        storage(set, 14, moments[cur]);
+        // The temporal pass writes the first variance; each a-trous pass reads the one before it.
+        storage(set, 15, variance[(pass + 2) % 3]);
+        storage(set, 16, variance[pass % 3]);
         for (std::uint32_t i = 0; i < kSignals; ++i) {
             storage(set, 3 + i, (*ins[pass])[i]);
             storage(set, 6 + i, hist[prev][i]);

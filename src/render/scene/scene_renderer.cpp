@@ -2004,10 +2004,18 @@ std::uint32_t ray_flags(const CellMaterial& m, TextureH tex) {
 
 }  // namespace
 
-void SceneRenderer::ray_scene(const Frame& frame, rhi::RayScene* out) const {
+void SceneRenderer::ray_scene(const Frame& frame, rhi::RayScene* out, RayHistory* history) const {
     const Impl& im = *impl_;
     out->clear();
-    if (!frame.world) return;
+    if (!frame.world) {
+        *history = {};
+        return;
+    }
+    const RayHistory before = std::move(*history);
+    *history = {};
+    history->valid = true;
+    history->camera = frame.camera;
+    history->objects = frame.objects;
     constexpr std::uint32_t kStride = sizeof(GpuVertex);
     std::map<const GpuCell*, std::uint32_t> mesh_of;
     // The texture rectangles with their own material, once per page of the frame: first record and count.
@@ -2060,12 +2068,63 @@ void SceneRenderer::ray_scene(const Frame& frame, rhi::RayScene* out) const {
                                        static_cast<double>(ref.cell_z) * kCellUnits};
         out->instances.push_back({*index, ray_transform(frame.camera, kIdentity, at)});
     }
-    for (const ObjectRef& o : frame.objects) {
+    // The object's counterpart of the last traced frame, as TemporalPass::build_motion finds it: the same place in the
+    // list with the same mesh, else the first one of that mesh.
+    auto object_before = [&](std::size_t i) -> const ObjectRef* {
+        const ObjectRef& o = frame.objects[i];
+        if (i < before.objects.size() && before.objects[i].mesh == o.mesh) return &before.objects[i];
+        for (const ObjectRef& b : before.objects)
+            if (b.mesh == o.mesh) return &b;
+        return nullptr;
+    };
+    for (std::size_t i = 0; i < frame.objects.size(); ++i) {
+        const ObjectRef& o = frame.objects[i];
         auto it = o.mesh ? im.models.find(o.mesh.get()) : im.models.end();
         if (it == im.models.end()) continue;
         const auto index = mesh_index(it->second);
         if (!index) continue;
-        out->instances.push_back({*index, ray_transform(frame.camera, o.rot, o.trans)});
+        rhi::RayInstance in{*index, ray_transform(frame.camera, o.rot, o.trans)};
+        const ObjectRef* p = before.valid ? object_before(i) : nullptr;
+        if (!p) {
+            in.motion = rhi::RayMotion::New;
+        } else if (p->rot != o.rot || p->trans != o.trans) {
+            in.motion = rhi::RayMotion::Moved;
+            in.previous = ray_transform(before.camera, p->rot, p->trans);
+        }
+        out->instances.push_back(in);
+    }
+    // The posed meshes' vertices, for the next frame and from the last one.
+    std::vector<std::array<float, 4>> posed_before;
+    posed_before.reserve(im.scratch_vertices.size());
+    std::vector<bool> used(before.posed.size(), false);
+    history->posed.reserve(frame.prelit.size());
+    for (std::size_t i = 0; i < frame.prelit.size(); ++i) {
+        const PrelitMesh& m = frame.prelit[i];
+        RayHistory::Posed& kept = history->posed.emplace_back();
+        kept.texture_key = m.texture_key;
+        kept.indices = m.indices.size();
+        kept.vertices.reserve(m.vertices.size());
+        for (const PrelitVertex& v : m.vertices) kept.vertices.push_back({v.x, v.y, v.z});
+        auto same = [&](std::size_t j) {
+            const RayHistory::Posed& b = before.posed[j];
+            return !used[j] && b.texture_key == m.texture_key && b.indices == m.indices.size() &&
+                   b.vertices.size() == m.vertices.size();
+        };
+        std::size_t at = i;
+        if (at >= before.posed.size() || !same(at)) {
+            at = 0;
+            while (at < before.posed.size() && !same(at)) ++at;
+        }
+        const bool found = at < before.posed.size();
+        if (found) used[at] = true;
+        for (std::size_t v = 0; v < m.vertices.size(); ++v) {
+            if (found) {
+                const auto& b = before.posed[at].vertices[v];
+                posed_before.push_back({b[0], b[1], b[2], 1.0f});
+            } else {
+                posed_before.push_back({0.0f, 0.0f, 0.0f, 0.0f});
+            }
+        }
     }
     // The posed meshes of this frame, already in view space: one structure rebuilt every frame.
     if (!im.prelit_vertices || !im.prelit_indices || im.scratch_indices.empty()) return;
@@ -2082,7 +2141,14 @@ void SceneRenderer::ray_scene(const Frame& frame, rhi::RayScene* out) const {
         m.geometries.push_back({d.first, d.count, d.texture, f});
     }
     if (m.geometries.empty()) return;
-    out->instances.push_back({static_cast<std::uint32_t>(out->meshes.size()), {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0}});
+    rhi::RayInstance posed;
+    posed.mesh = static_cast<std::uint32_t>(out->meshes.size());
+    posed.motion = rhi::RayMotion::New;
+    if (posed_before.size() == im.scratch_vertices.size()) {
+        posed.motion = rhi::RayMotion::Posed;
+        m.previous = std::move(posed_before);
+    }
+    out->instances.push_back(posed);
     out->meshes.push_back(std::move(m));
 }
 

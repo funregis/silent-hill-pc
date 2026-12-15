@@ -1,0 +1,7 @@
+{
+  "description": "The Otherworld's school, town and amusement park: rust and grates that never dry. Only faces turned up take the sheen, so the walls keep the original's matte look.",
+  "match": ["SU*", "RSU*", "SPU*"],
+  "roughness": 0.4,
+  "metalness": 0.25,
+  "wet": 0.3
+}

@@ -57,6 +57,8 @@ const IntSetting kInts[] = {
     {"invert_mouse_y", &sh::config::settings().invertMouseY, nullptr, false, Apply::None},
     {"invert_controller_y", &sh::config::settings().invertControllerY, nullptr, false, Apply::None},
     {"bullet_decals", &sh::config::settings().bulletDecals, nullptr, false, Apply::None},
+    {"surface_relief", &sh::config::settings().surfaceRelief, &sh::render::graphics().surface_relief, false,
+     Apply::None},
     {"extra_lights", &sh::config::settings().extraLights, &sh::render::graphics().extra_lights, false, Apply::None},
     {"ambient_occlusion", &sh::config::settings().ambientOcclusion, &sh::render::atmosphere().ambient_occlusion, false,
      Apply::None},

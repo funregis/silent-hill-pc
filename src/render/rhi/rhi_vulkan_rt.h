@@ -59,11 +59,24 @@ struct RayMesh {
     std::uint32_t vertexCount = 0;
     std::uint32_t vertexStride = 0;
     std::vector<RayGeometry> geometries;
+    // The posed meshes: where each vertex was in the last traced frame's view space (xyz) and whether that is known
+    // (w 1), so the denoiser follows a moving character. Empty: no history.
+    std::vector<std::array<float, 4>> previous;
+};
+
+// How the denoiser finds an instance's surface in the last traced frame.
+enum class RayMotion : std::uint32_t {
+    Camera = 0,  // it stood still: the camera's own motion is enough
+    Moved = 1,   // RayInstance::previous places it
+    New = 2,     // it was not there
+    Posed = 3,   // RayMesh::previous, vertex by vertex
 };
 
 struct RayInstance {
     std::uint32_t mesh = 0;                                               // RayScene::meshes index
     std::array<float, 12> transform{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};  // row-major 3x4: mesh space to view space
+    RayMotion motion = RayMotion::Camera;
+    std::array<float, 12> previous{};  // Moved: mesh space to the last traced frame's view space
 };
 
 // What the frame's rays can hit, in the view space of the frame (PS1 axes, 256 units per metre).
@@ -129,6 +142,7 @@ public:
         bool gi = false;
         float giStrength = 1.0f;
         float maxRoughness = 0.6f;  // rougher surfaces reflect nothing
+        float relief = 0.0f;        // how far the pictures' relief tilts the normals the lights see (surface_relief)
         // The map's lights and sun (rt_lights, RENDER.md section 10), in view space: their diffuse light goes
         // into Results::gi, their specular and the beam's (GGX) into Results::reflect.
         struct Light {
