@@ -10,7 +10,7 @@ namespace sh::world {
 
 namespace {
 
-constexpr std::uint8_t kNone = 255;
+constexpr CellIndex kNone = kNoCellIndex;
 constexpr std::int32_t kNoGroundDepth = 8 * 256;      // Q.8: "no ground" reads as 8 units below the origin
 constexpr std::int32_t kNothingFound = 30 * 256;      // Q.8: start value of the lowest-height search
 constexpr std::uint8_t kGroundTypeNothing = 12;
@@ -33,7 +33,7 @@ struct EdgeContact {
 // the probe stands on.
 struct Slot {
     Crossing crossing = Crossing::None;
-    std::uint8_t floor = kNone;
+    CellIndex floor = kNone;
     std::int16_t past_end = 0;
     std::int32_t distance = INT_MAX;
 };
@@ -114,8 +114,8 @@ GroundSample sample_ground(const PlacedCell* placed, VisitLedger ledger, std::in
         return no_ground();
     }
     // The square whose lists are walked: the probe clamped into the grid.
-    const auto column = static_cast<std::uint8_t>(std::clamp(dx, 0, width - 1) / size);
-    const auto row = static_cast<std::uint8_t>(std::clamp(dz, 0, depth - 1) / size);
+    const std::int32_t column = std::clamp(dx, 0, width - 1) / size;
+    const std::int32_t row = std::clamp(dz, 0, depth - 1) / size;
 
     // The cell-relative position is a 16-bit value in the game; far from the origin it wraps.
     const auto local_x = static_cast<std::int16_t>(world_x - placed->origin_x);
@@ -133,13 +133,13 @@ GroundSample sample_ground(const PlacedCell* placed, VisitLedger ledger, std::in
     }
 
     std::array<Slot, 4> slots{};
-    std::uint8_t pillar_index = under >= 0 ? kNone : 0;
+    CellIndex pillar_index = under >= 0 ? kNone : 0;
     std::int32_t pillar_height = 0;
     EdgeContact contact;
 
-    const std::size_t list = static_cast<std::size_t>(row) * cell.columns + column;
+    const std::size_t list = static_cast<std::size_t>(row * cell.columns + column);
     for (int k = cell.squares[list].first; k < cell.squares[list + 1].first; ++k) {
-        const std::uint8_t index = cell.edge_pool[static_cast<std::size_t>(k)];
+        const CellIndex index = cell.edge_pool[static_cast<std::size_t>(k)];
         if (pass < ledger.marks[index]) {
             continue;
         }
@@ -169,7 +169,7 @@ GroundSample sample_ground(const PlacedCell* placed, VisitLedger ledger, std::in
             if (edge.floor_left == kNone && edge.floor_right == kNone) {
                 continue;
             }
-            const std::uint8_t slot_floor = edge.floor_left != kNone ? edge.floor_left : edge.floor_right;
+            const CellIndex slot_floor = edge.floor_left != kNone ? edge.floor_left : edge.floor_right;
             Slot& slot = slots[cell.floors[slot_floor].side_slot];
             if (!takes_slot(slot, contact)) {
                 continue;
@@ -177,7 +177,7 @@ GroundSample sample_ground(const PlacedCell* placed, VisitLedger ledger, std::in
             slot.crossing = contact.crossing;
             slot.distance = contact.distance;
             slot.past_end = contact.past_end;
-            const std::uint8_t side = contact.across >= 0 ? edge.floor_left : edge.floor_right;
+            const CellIndex side = contact.across >= 0 ? edge.floor_left : edge.floor_right;
             slot.floor = (side != kNone && cell.floors[side].height_disabled == 1) ? kNone : side;
         } else {
             const Pillar& pillar = cell.pillars[index - cell.edges.size()];

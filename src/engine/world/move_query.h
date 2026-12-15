@@ -83,7 +83,7 @@ struct EdgeTop {
 // what the pass has just decided; none of them can change it.
 struct MoveObserver {
     void* user = nullptr;
-    void (*wall)(void* user, const ActiveCell& cell, std::uint8_t edge, const EdgeTop& top, MoveTouch touch) = nullptr;
+    void (*wall)(void* user, const ActiveCell& cell, CellIndex edge, const EdgeTop& top, MoveTouch touch) = nullptr;
     // `pillar` indexes CellCollision::pillars.
     void (*pillar)(void* user, const ActiveCell& cell, std::size_t pillar, MoveTouch touch) = nullptr;
     void (*body)(void* user, const MoveObstacle& body, MoveTouch touch) = nullptr;
@@ -122,7 +122,7 @@ struct MoveResult {
     bool blocked = false;
     std::int16_t blocked_min = 0;       // the directions blocked, Q.12 angles
     std::int16_t blocked_max = 0;
-    std::uint8_t contact_index = 0;     // the last edge or pillar looked at
+    CellIndex contact_index = 0;        // the last edge or pillar looked at
 };
 
 // Moves `cylinder` by `offset`. `cells` and `bodies` are visited in order; ledgers and body marks change exactly as the

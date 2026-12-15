@@ -70,7 +70,7 @@ private:
     static void on_begin(void* user, const world::game::MovePassView& pass);
     static void on_end(void* user, const world::MoveResult& result);
     static void on_classified(void* user, bool wall, bool ledge, bool no_ground);
-    static void on_wall(void* user, const world::ActiveCell& cell, std::uint8_t edge, const world::EdgeTop& top,
+    static void on_wall(void* user, const world::ActiveCell& cell, world::CellIndex edge, const world::EdgeTop& top,
                         world::MoveTouch touch);
     static void on_pillar(void* user, const world::ActiveCell& cell, std::size_t pillar, world::MoveTouch touch);
     static void on_body(void* user, const world::MoveObstacle& body, world::MoveTouch touch);

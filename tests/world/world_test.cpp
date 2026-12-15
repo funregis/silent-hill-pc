@@ -101,7 +101,7 @@ SH_TEST(world_ground_query) {
     const w::PlacedCell placed{&cell.value(), 1024, 2048};
     std::uint8_t pass = 0;
     std::array<std::uint8_t, 256> marks{};
-    const w::VisitLedger ledger{&pass, std::span<std::uint8_t, 256>(marks)};
+    const w::VisitLedger ledger{&pass, std::span<std::uint8_t>(marks)};
     auto at = [](std::int32_t local_q8) { return local_q8 << 4; };
 
     // Square 0, left of the edge: floor 0. The edge's left side is the one where `across` >= 0, which for an edge
@@ -165,10 +165,10 @@ SH_TEST(world_sweep_circle) {
 
 SH_TEST(world_ray_query) {
     const w::CellCollision cell = wall_cell();
-    SH_CHECK(cell.edges.size() == 1 && cell.edges[0].floor_right == 255 && cell.floor_pool_size_field == 1);
+    SH_CHECK(cell.edges.size() == 1 && cell.edges[0].floor_right == w::kNoCellIndex && cell.floor_pool_size_field == 1);
     std::uint8_t pass = 0;
     std::array<std::uint8_t, 256> marks{};
-    const w::RayCell rc{w::PlacedCell{&cell, 1024, 2048}, w::VisitLedger{&pass, std::span<std::uint8_t, 256>(marks)}};
+    const w::RayCell rc{w::PlacedCell{&cell, 1024, 2048}, w::VisitLedger{&pass, std::span<std::uint8_t>(marks)}};
     w::RayRequest r;
     r.from = w::Vec3{(1024 + 200) << 4, 0, (2048 + 100) << 4};
     r.offset = w::Vec3{600 << 4, 0, 0};
@@ -197,7 +197,7 @@ SH_TEST(world_move_query) {
     std::uint8_t pass = 0;
     std::array<std::uint8_t, 256> marks{};
     const w::ActiveCell ac{w::PlacedCell{&cell, 1024, 2048},
-                           w::VisitLedger{&pass, std::span<std::uint8_t, 256>(marks)}};
+                           w::VisitLedger{&pass, std::span<std::uint8_t>(marks)}};
     const std::span<const w::ActiveCell> cells(&ac, 1);
     w::MoveCylinder cyl;
     cyl.position = w::Vec3{(1024 + 620) << 4, 0, (2048 + 256) << 4};
@@ -244,7 +244,7 @@ SH_TEST(world_move_group_polarity) {
     std::uint8_t pass = 0;
     std::array<std::uint8_t, 256> marks{};
     const w::ActiveCell ac{w::PlacedCell{&cell, 1024, 2048},
-                           w::VisitLedger{&pass, std::span<std::uint8_t, 256>(marks)}};
+                           w::VisitLedger{&pass, std::span<std::uint8_t>(marks)}};
     const std::span<const w::ActiveCell> cells(&ac, 1);
     w::MoveCylinder cyl;
     cyl.position = w::Vec3{(1024 + 620) << 4, 0, (2048 + 256) << 4};
@@ -282,13 +282,13 @@ SH_TEST(world_move_observer) {
 
     struct Seen {
         int stopped = 0, others = 0, rounds = 0;
-        std::uint8_t edge = 255;
+        w::CellIndex edge = w::kNoCellIndex;
         w::EdgeTop top;
         std::int32_t normal_x = 0;
     };
     const auto run = [&](const w::MoveObserver* observer, std::uint8_t& pass, std::array<std::uint8_t, 256>& marks) {
         const w::ActiveCell ac{w::PlacedCell{&cell, 1024, 2048},
-                               w::VisitLedger{&pass, std::span<std::uint8_t, 256>(marks)}};
+                               w::VisitLedger{&pass, std::span<std::uint8_t>(marks)}};
         w::MoveOptions options;
         options.observer = observer;
         return w::move_cylinder(cyl, into_wall, std::span<const w::ActiveCell>(&ac, 1), {}, {}, {}, 0xFFFF, options);
@@ -301,7 +301,7 @@ SH_TEST(world_move_observer) {
     Seen seen;
     w::MoveObserver observer;
     observer.user = &seen;
-    observer.wall = [](void* user, const w::ActiveCell&, std::uint8_t edge, const w::EdgeTop& top, w::MoveTouch touch) {
+    observer.wall = [](void* user, const w::ActiveCell&, w::CellIndex edge, const w::EdgeTop& top, w::MoveTouch touch) {
         auto& s = *static_cast<Seen*>(user);
         if (touch == w::MoveTouch::Stopped) {
             ++s.stopped;

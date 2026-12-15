@@ -12,7 +12,7 @@ namespace sh::world {
 
 namespace {
 
-constexpr std::uint8_t kNone = 255;
+constexpr CellIndex kNone = kNoCellIndex;
 constexpr std::uint8_t kGroundNothing = 12;
 constexpr std::uint8_t kLedgerWrap = 252;
 constexpr std::int32_t kNoGroundYet = 30 * 256;       // Q.8 start of the lowest-ground search
@@ -43,7 +43,7 @@ enum class Side : std::uint8_t { None = 0, Across = 1, PastEnd = 2 };
 // which side's floor counts.
 struct FloorSlot {
     Side side = Side::None;
-    std::uint8_t floor = kNone;
+    CellIndex floor = kNone;
     std::int16_t past_end = 0;
     std::int32_t distance = INT_MAX;
 };
@@ -86,15 +86,15 @@ struct Mover {
 // The current edge or pillar measured against the mover.
 struct Contact {
     const ActiveCell* cell = nullptr;
-    std::uint8_t index = 0;
+    CellIndex index = 0;
     std::uint8_t pillar_height_disabled = 0;
     // Edge: (dir_x, dir_z, length); pillar: its position.
     std::int16_t ax = 0;
     std::int16_t ay = 0;
     std::int16_t az = 0;
     std::int16_t pillar_radius = 0;
-    std::uint8_t floor_left = kNone;
-    std::uint8_t floor_right = kNone;
+    CellIndex floor_left = kNone;
+    CellIndex floor_right = kNone;
     std::uint8_t slot_left = 0;
     std::uint8_t slot_right = 0;
     std::uint8_t disabled_left = 0;
@@ -123,7 +123,7 @@ struct Stop {
     std::uint8_t* mark = nullptr;
     // What it is, for the observer: an edge or pillar of a cell (`index` as in the square lists), or a character.
     const ActiveCell* cell = nullptr;
-    std::uint8_t index = 0;
+    CellIndex index = 0;
     EdgeTop top;
     const MoveObstacle* body = nullptr;
 };
@@ -151,13 +151,13 @@ struct State {
     std::int16_t local_to_x = 0;
     std::int16_t local_to_z = 0;
     // The grid squares the swept mover covers in the current cell.
-    std::uint8_t first_column = 0;
-    std::uint8_t first_row = 0;
-    std::uint8_t columns = 0;
-    std::uint8_t rows = 0;
+    std::int32_t first_column = 0;
+    std::int32_t first_row = 0;
+    std::int32_t columns = 0;
+    std::int32_t rows = 0;
     int square_under = -1;               // the square under the mover, -1 when outside the grid
     std::array<FloorSlot, 4> slots{};
-    std::uint8_t pillar_under = 0;       // the pillar the mover stands on (kNone after entering a cell)
+    CellIndex pillar_under = 0;          // the pillar the mover stands on (kNone after entering a cell)
     std::int16_t pillar_height = 0;
     Contact contact;
     const MoveOptions* options = nullptr;
@@ -360,10 +360,10 @@ bool cover_squares(State& s, const ActiveCell& ac) {
     near_z = std::clamp(near_z, 0, depth - 1);
     far_x = std::clamp(far_x, 0, width - 1);
     far_z = std::clamp(far_z, 0, depth - 1);
-    s.first_column = static_cast<std::uint8_t>(near_x / size);
-    s.first_row = static_cast<std::uint8_t>(near_z / size);
-    s.columns = static_cast<std::uint8_t>(far_x / size - s.first_column + 1);
-    s.rows = static_cast<std::uint8_t>(far_z / size - s.first_row + 1);
+    s.first_column = near_x / size;
+    s.first_row = near_z / size;
+    s.columns = far_x / size - s.first_column + 1;
+    s.rows = far_z / size - s.first_row + 1;
     return true;
 }
 
@@ -394,7 +394,7 @@ bool enter_cell(State& s, const ActiveCell& ac) {
 }
 
 // Measures the mover against edge `index`. False when the edge is switched off.
-bool measure_edge(State& s, const ActiveCell& ac, std::uint8_t index) {
+bool measure_edge(State& s, const ActiveCell& ac, CellIndex index) {
     const CellCollision& cell = *ac.placed.cell;
     const WallEdge& edge = cell.edges[index];
     if (!group_enabled(s.groups, edge.group_high * 4 | edge.group_low)) {
@@ -643,7 +643,7 @@ void check_wall(State& s) {
     }
 }
 
-bool measure_pillar(State& s, const ActiveCell& ac, std::uint8_t index) {
+bool measure_pillar(State& s, const ActiveCell& ac, CellIndex index) {
     const CellCollision& cell = *ac.placed.cell;
     Contact& c = s.contact;
     c.cell = &ac;
@@ -724,7 +724,7 @@ void visit_square(State& s, const ActiveCell& ac, std::size_t square) {
     const CellCollision& cell = *ac.placed.cell;
     const VisitLedger& ledger = ac.ledger;
     for (int k = cell.squares[square].first; k < cell.squares[square + 1].first; ++k) {
-        const std::uint8_t index = cell.edge_pool[static_cast<std::size_t>(k)];
+        const CellIndex index = cell.edge_pool[static_cast<std::size_t>(k)];
         if (*ledger.pass < ledger.marks[index]) {
             continue;
         }
@@ -1187,7 +1187,7 @@ EdgeTop edge_top(const CellCollision& cell, const WallEdge& edge, bool walls_to_
     if (!walls_to_ceiling) {
         return top;
     }
-    const auto hole = [&cell](std::uint8_t floor) {
+    const auto hole = [&cell](CellIndex floor) {
         if (floor == kNone) {
             return false;
         }

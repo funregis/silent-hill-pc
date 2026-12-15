@@ -11,6 +11,9 @@
 // the wall edges and pillars that touch it (an index below edges.size() is an edge, the rest are pillars after the
 // edges) and, in `floor_pool`, the floors that cover it. Square k uses the entries [squares[k].first, squares[k+1].first)
 // of each pool, so `squares` has one closing entry more than the grid.
+//
+// The numbers of vertices, floors, edges and pillars are plain 32-bit indices: a cell holds as many of each as its
+// data gives it (the game's own cells have few; a cell built from a mod's collision may have thousands).
 
 #include <array>
 #include <cstdint>
@@ -18,6 +21,11 @@
 #include <vector>
 
 namespace sh::world {
+
+// The number of a vertex, a floor, an edge or a pillar of a cell.
+using CellIndex = std::uint32_t;
+// No floor on that side of an edge; no pillar under a mover.
+inline constexpr CellIndex kNoCellIndex = 0xFFFFFFFFu;
 
 struct Point3 {
     std::int16_t x = 0;
@@ -40,11 +48,11 @@ struct FloorPlane {
     // A mod's sloped floor (mod_collision.json "slope"): it gives ground only inside this rectangle of the cell
     // (x0, z0, x1, z1), not over the whole squares it reaches. Never set for the game's own cells.
     bool bounded = false;
-    std::int16_t bound[4] = {};
+    std::int32_t bound[4] = {};
     // A mod's floor of any outline (mod_collision.json "outline") is cut into triangles: such a plane gives ground
     // inside its triangle only (x, z of the three corners, cell space, which may lie outside the cell).
     bool triangle = false;
-    std::int16_t corner[3][2] = {};
+    std::int32_t corner[3][2] = {};
 };
 
 // A mod's bounded plane does not reach the point (the game's own planes reach every point of their squares).
@@ -63,17 +71,17 @@ inline bool floor_misses(const FloorPlane& f, std::int32_t x, std::int32_t z) {
 }
 
 // A wall edge: a segment from `start_vertex` along the unit direction (dir_x, dir_z) for `length`, with a floor on
-// each side (255 = none). A side without a floor is a wall face.
+// each side (kNoCellIndex = none). A side without a floor is a wall face.
 struct WallEdge {
     std::int16_t dir_x = 0;           // 14-bit signed
     std::int16_t dir_z = 0;           // 14-bit signed
     std::int16_t length = 0;
     std::uint8_t group_high = 0;      // enable group = group_high * 4 + group_low
     std::uint8_t group_low = 0;
-    std::uint8_t end_vertex = 0;
-    std::uint8_t start_vertex = 0;
-    std::uint8_t floor_left = 0;      // the side with a non-negative perpendicular coordinate
-    std::uint8_t floor_right = 0;
+    CellIndex end_vertex = 0;
+    CellIndex start_vertex = 0;
+    CellIndex floor_left = 0;         // the side with a non-negative perpendicular coordinate
+    CellIndex floor_right = 0;
     std::uint16_t packed_x = 0;       // dir_x and group_high as stored
     std::uint16_t packed_z = 0;       // dir_z and group_low as stored
 };
@@ -89,8 +97,8 @@ struct Pillar {
 };
 
 struct SquareLists {
-    std::int16_t first = 0;           // into edge_pool
-    std::int16_t first_floor = 0;     // into floor_pool
+    std::int32_t first = 0;           // into edge_pool
+    std::int32_t first_floor = 0;     // into floor_pool
 };
 
 struct CellCollision {
@@ -98,8 +106,8 @@ struct CellCollision {
     std::int32_t origin_x = 0;        // as stored in the cell file; the game moves it when it places the cell
     std::int32_t origin_z = 0;
     std::int16_t square_size = 0;
-    std::uint8_t columns = 0;
-    std::uint8_t rows = 0;
+    std::int32_t columns = 0;
+    std::int32_t rows = 0;
     std::uint16_t floor_pool_size_field = 0;  // stored count of floor_pool, kept for checks
 
     std::vector<Point3> vertices;
@@ -107,8 +115,8 @@ struct CellCollision {
     std::vector<WallEdge> edges;
     std::vector<Pillar> pillars;
     std::vector<SquareLists> squares;
-    std::vector<std::uint8_t> edge_pool;
-    std::vector<std::uint8_t> floor_pool;
+    std::vector<CellIndex> edge_pool;
+    std::vector<CellIndex> floor_pool;
 
     // The per-pass visit ledger as stored in the cell file (all zero on the USA 1.1 disc).
     std::uint8_t stored_pass = 0;

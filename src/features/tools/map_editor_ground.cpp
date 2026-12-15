@@ -191,7 +191,7 @@ std::string collision_left_out() {
     push_solids();
     const std::vector<std::string> problems = sh::world::game::added_collision_problems();
     if (problems.empty()) return {};
-    std::string said = "COLLISION LEFT OUT OF THE GAME: ";
+    std::string said = "COLLISION NOT AS DRAWN: ";
     for (std::size_t i = 0; i < problems.size(); ++i) said += (i ? "; " : "") + problems[i];
     return said;
 }

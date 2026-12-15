@@ -163,8 +163,8 @@ Result<CellCollision> build_cell(const Value& ext, std::string name) {
     cell.origin_x = static_cast<std::int32_t>(r.integer("position_x", INT32_MIN, INT32_MAX));
     cell.origin_z = static_cast<std::int32_t>(r.integer("position_z", INT32_MIN, INT32_MAX));
     cell.square_size = s16(r.integer("subcell_size", INT16_MIN, INT16_MAX));
-    cell.columns = u8(r.integer("subcell_count_x", 0, 255));
-    cell.rows = u8(r.integer("subcell_count_z", 0, 255));
+    cell.columns = static_cast<std::int32_t>(r.integer("subcell_count_x", 0, 255));
+    cell.rows = static_cast<std::int32_t>(r.integer("subcell_count_z", 0, 255));
     cell.floor_pool_size_field = static_cast<std::uint16_t>(r.integer("surface_lut_size", 0, 65535));
     cell.stored_pass = u8(r.integer("subcell_check_count", 0, 255));
     const std::vector<std::uint8_t> marks = r.hex("subcell_check_idx", 256);
@@ -198,10 +198,12 @@ Result<CellCollision> build_cell(const Value& ext, std::string name) {
         e.dir_z = direction_of(e.packed_z);
         e.group_low = static_cast<std::uint8_t>(e.packed_z >> 14);
         e.length = s16(v[2]);
+        // The file writes a side without a floor as 255.
+        const auto side = [](std::int64_t stored) { return u8(stored) == 255 ? kNoCellIndex : CellIndex{u8(stored)}; };
         e.end_vertex = u8(v[3]);
         e.start_vertex = u8(v[4]);
-        e.floor_left = u8(v[5]);
-        e.floor_right = u8(v[6]);
+        e.floor_left = side(v[5]);
+        e.floor_right = side(v[6]);
         cell.edges.push_back(e);
     }
     for (const auto& v : r.rows("elements18", 5)) {
@@ -217,13 +219,16 @@ Result<CellCollision> build_cell(const Value& ext, std::string name) {
     for (const auto& v : r.rows("ranges", 2)) {
         cell.squares.push_back(SquareLists{s16(v[0]), s16(v[1])});
     }
-    cell.edge_pool = r.bytes("index_pool");
-    cell.floor_pool = r.bytes("table_2c");
+    const std::vector<std::uint8_t> edge_pool = r.bytes("index_pool");
+    const std::vector<std::uint8_t> floor_pool = r.bytes("table_2c");
+    cell.edge_pool.assign(edge_pool.begin(), edge_pool.end());
+    cell.floor_pool.assign(floor_pool.begin(), floor_pool.end());
 
     if (!r.ok()) {
         return Result<CellCollision>::fail(r.error());
     }
-    // Indices the queries follow without a check must be in range; a file that breaks this is rejected here.
+    // Indices the queries follow without a check must be in range; a file that breaks this is rejected here. The
+    // area file writes its indices as bytes, with 255 for "none".
     if (cell.edges.size() > 255 || cell.floors.size() > 255 || cell.vertices.size() > 255 || cell.pillars.size() > 255) {
         return Result<CellCollision>::fail(cell.name + ": more than 255 entries in a collision table");
     }
@@ -239,14 +244,14 @@ Result<CellCollision> build_cell(const Value& ext, std::string name) {
         }
     }
     const std::size_t elements = cell.edges.size() + cell.pillars.size();
-    for (std::uint8_t index : cell.edge_pool) {
+    for (const CellIndex index : cell.edge_pool) {
         if (index >= elements && index >= cell.edges.size()) {
             // The game reads such an entry as a pillar past the table; no cell on the disc has one.
             return Result<CellCollision>::fail(cell.name + ": edge pool entry " + std::to_string(index) +
                                                " is neither an edge nor a pillar");
         }
     }
-    for (std::uint8_t index : cell.floor_pool) {
+    for (const CellIndex index : cell.floor_pool) {
         if (index >= cell.floors.size()) {
             return Result<CellCollision>::fail(cell.name + ": floor pool entry " + std::to_string(index) +
                                                " is not a floor");
@@ -254,8 +259,8 @@ Result<CellCollision> build_cell(const Value& ext, std::string name) {
     }
     for (const WallEdge& e : cell.edges) {
         if (e.end_vertex >= cell.vertices.size() || e.start_vertex >= cell.vertices.size() ||
-            (e.floor_left != 255 && e.floor_left >= cell.floors.size()) ||
-            (e.floor_right != 255 && e.floor_right >= cell.floors.size())) {
+            (e.floor_left != kNoCellIndex && e.floor_left >= cell.floors.size()) ||
+            (e.floor_right != kNoCellIndex && e.floor_right >= cell.floors.size())) {
             return Result<CellCollision>::fail(cell.name + ": a wall edge points outside the vertex or floor table");
         }
     }

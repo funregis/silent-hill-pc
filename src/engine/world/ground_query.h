@@ -20,10 +20,11 @@ struct PlacedCell {
 // Every collision pass over a cell stamps the edges and pillars it has looked at, so that one pass looks at each once
 // although several grid squares list it. The stamps outlive the pass: character movement raises some of them to
 // skip a blocking edge in its next passes, and every pass sees those. The ledger is therefore shared by all queries
-// on a placed cell.
+// on a placed cell. `marks` has a stamp for every edge and pillar of the cell (at least 256, the size the game's own
+// cells keep).
 struct VisitLedger {
     std::uint8_t* pass = nullptr;
-    std::span<std::uint8_t, 256> marks;
+    std::span<std::uint8_t> marks;
 };
 
 // A placed cell with its ledger: what the swept queries (rays, movement) walk.

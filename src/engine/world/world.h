@@ -46,7 +46,7 @@ struct Placement {
     std::uint8_t pass = 0;
     std::array<std::uint8_t, 256> marks{};
 
-    VisitLedger ledger() { return VisitLedger{&pass, std::span<std::uint8_t, 256>(marks)}; }
+    VisitLedger ledger() { return VisitLedger{&pass, std::span<std::uint8_t>(marks)}; }
 };
 
 // Reads the gamedata files that `find` locates (relative path -> absolute path; false when there is none).
@@ -65,7 +65,7 @@ public:
     void log_stats_on_growth();
 
     // The visit ledger of the ground queries that find no cell.
-    VisitLedger no_cell_ledger() { return VisitLedger{&no_cell_pass_, std::span<std::uint8_t, 256>(no_cell_marks_)}; }
+    VisitLedger no_cell_ledger() { return VisitLedger{&no_cell_pass_, std::span<std::uint8_t>(no_cell_marks_)}; }
 
     // Collision of a cell by file stem ("ER0402", any case). Loads the cell's area on first use; null (logged once
     // per area) when no area file has it.

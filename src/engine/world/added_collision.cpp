@@ -16,10 +16,9 @@ constexpr std::int32_t kCellQ12 = 40 * 4096;
 constexpr std::int32_t kCellQ8 = 40 * 256;
 constexpr std::int32_t kSquare = 256;  // 1 m
 constexpr int kSquares = kCellQ8 / kSquare;
-constexpr std::uint8_t kNoFloor = 255;
-constexpr std::size_t kMaxEdges = 127;  // two vertices each, 8-bit vertex numbers
-constexpr std::size_t kMaxFloors = 255;
-constexpr int kSmallestPart = 5;  // squares: a cell is not cut into parts smaller than this
+// Q8: a wall too long for a cell's numbers is cut to the cell and this much round it, further than any mover in the
+// cell reaches.
+constexpr std::int32_t kWallMargin = 8 * 256;
 
 std::int32_t cell_index(std::int32_t q12) { return q12 >= 0 ? q12 / kCellQ12 : -((-q12 + kCellQ12 - 1) / kCellQ12); }
 
@@ -40,57 +39,54 @@ struct Pending {
     std::vector<std::array<std::int32_t, 4>> floor_rects;  // Q8, cell-local
     std::vector<Segment> segments;
     std::vector<CellCollision::Glow> glows;
+    bool far_height = false;  // a height the cell cannot hold was moved to the nearest it can
+    bool steep = false;       // so was a slope
 };
 
 bool fits(std::int32_t v) { return v >= -32768 && v <= 32767; }
 
-// A part of a map cell (a square of `squares` squares at (off_x, off_z), Q8 from the cell's corner) as a cell of its
-// own. A cell numbers its walls' ends and its floors in a byte: a part with more of them is cut into four, each with
-// what reaches it, so a crowded place of a map costs smaller cells and loses nothing. Only a part that cannot be
-// cut further leaves pieces out, and says so.
-void emit_part(const Pending& p, std::int32_t cell_x, std::int32_t cell_z, std::int32_t off_x, std::int32_t off_z,
-               int squares, const std::string& where, std::vector<std::string>& problems, std::vector<AddedCell>& out) {
-    const std::int32_t extent = squares * kSquare;
-    const bool whole = squares == kSquares;
-    Pending mine;
-    const Pending* part = &p;
-    if (!whole) {
-        // What reaches this part: a floor by its rectangle, a wall with the metre a mover beside it stands off.
-        for (std::size_t i = 0; i < p.floors.size(); ++i) {
-            const auto& r = p.floor_rects[i];
-            if (r[2] <= off_x || r[3] <= off_z || r[0] >= off_x + extent || r[1] >= off_z + extent) continue;
-            mine.floors.push_back(p.floors[i]);
-            mine.floor_rects.push_back(r);
-        }
-        for (const Segment& g : p.segments) {
-            if (std::max(g.ax, g.bx) + kSquare < off_x || std::max(g.az, g.bz) + kSquare < off_z ||
-                std::min(g.ax, g.bx) - kSquare >= off_x + extent || std::min(g.az, g.bz) - kSquare >= off_z + extent)
-                continue;
-            mine.segments.push_back(g);
-        }
-        for (const CellCollision::Glow& g : p.glows) {
-            if (g.position.x < off_x || g.position.z < off_z || g.position.x >= off_x + extent ||
-                g.position.z >= off_z + extent)
-                continue;
-            mine.glows.push_back(g);
-        }
-        part = &mine;
-    }
-    if ((part->floors.size() > kMaxFloors || part->segments.size() > kMaxEdges) && squares % 2 == 0 &&
-        squares / 2 >= kSmallestPart) {
-        const int half = squares / 2;
-        for (int k = 0; k < 4; ++k)
-            emit_part(*part, cell_x, cell_z, off_x + (k % 2) * half * kSquare, off_z + (k / 2) * half * kSquare, half,
-                      where, problems, out);
-        return;
-    }
-    const std::string here =
-        whole ? where
-              : where + ", the " + std::to_string(squares) + " m square at " +
-                    std::to_string((cell_x + off_x) / kSquare) + ", " + std::to_string((cell_z + off_z) / kSquare);
-    const auto squares_in = [extent](std::int32_t lo, std::int32_t hi) -> std::pair<int, int> {
+// A height (Q8) as a cell keeps it: 16 bits, 128 m either way.
+std::int16_t held_height(std::int64_t v, Pending& p) {
+    if (v < -32768 || v > 32767) p.far_height = true;
+    return static_cast<std::int16_t>(std::clamp<std::int64_t>(v, -32768, 32767));
+}
+
+std::int16_t held_slope(double v, Pending& p) {
+    if (v < -32767.0 || v > 32767.0) p.steep = true;
+    return static_cast<std::int16_t>(std::clamp(v, -32767.0, 32767.0));
+}
+
+// The part of a segment inside the cell and kWallMargin round it; false when no part is.
+bool cut_to_cell(Segment& s) {
+    const double lo = -kWallMargin, hi = kCellQ8 + kWallMargin;
+    const double dx = s.bx - s.ax, dz = s.bz - s.az;
+    double t0 = 0.0, t1 = 1.0;
+    const auto side = [&t0, &t1](double from, double step, double low, double high) {
+        if (step == 0.0) return from >= low && from <= high;
+        double a = (low - from) / step, b = (high - from) / step;
+        if (a > b) std::swap(a, b);
+        t0 = std::max(t0, a), t1 = std::min(t1, b);
+        return t0 <= t1;
+    };
+    if (!side(s.ax, dx, lo, hi) || !side(s.az, dz, lo, hi)) return false;
+    const double top = s.top, rise = s.top_b - s.top;
+    const Segment whole = s;
+    s.ax = static_cast<std::int32_t>(std::lround(whole.ax + dx * t0));
+    s.az = static_cast<std::int32_t>(std::lround(whole.az + dz * t0));
+    s.bx = static_cast<std::int32_t>(std::lround(whole.ax + dx * t1));
+    s.bz = static_cast<std::int32_t>(std::lround(whole.az + dz * t1));
+    s.top = static_cast<std::int16_t>(std::lround(top + rise * t0));
+    s.top_b = static_cast<std::int16_t>(std::lround(top + rise * t1));
+    return true;
+}
+
+// One 40 m map cell of a mod's collision as a cell of the world. It holds whatever number of walls and floors the
+// mod gives it; each is listed in the 1 m squares it reaches, so a query looks only at what is near.
+void emit_cell(Pending& p, std::int32_t cell_x, std::int32_t cell_z, const std::string& where,
+               std::vector<std::string>& problems, std::vector<AddedCell>& out) {
+    const auto squares_in = [](std::int32_t lo, std::int32_t hi) -> std::pair<int, int> {
         lo = std::max(lo, 0);
-        hi = std::min(hi, extent - 1);
+        hi = std::min(hi, kCellQ8 - 1);
         if (hi < lo) return {1, 0};
         return {lo / kSquare, hi / kSquare};
     };
@@ -98,98 +94,70 @@ void emit_part(const Pending& p, std::int32_t cell_x, std::int32_t cell_z, std::
     CellCollision& c = added.cell;
     c.name = "ADDED";
     c.solid_walls = true;
-    added.origin_x = cell_x + off_x;
-    added.origin_z = cell_z + off_z;
+    added.origin_x = cell_x;
+    added.origin_z = cell_z;
     c.origin_x = added.origin_x;
     c.origin_z = added.origin_z;
     c.square_size = kSquare;
-    c.columns = static_cast<std::uint8_t>(squares);
-    c.rows = static_cast<std::uint8_t>(squares);
-    std::size_t floor_count = part->floors.size();
-    if (floor_count > kMaxFloors) {
-        problems.push_back(here + ": more than " + std::to_string(kMaxFloors) + " floors; " +
-                           std::to_string(floor_count - kMaxFloors) + " left out");
-        floor_count = kMaxFloors;
-    }
-    const std::size_t grid = static_cast<std::size_t>(squares) * static_cast<std::size_t>(squares);
-    std::vector<std::vector<std::uint8_t>> square_edges(grid);
-    std::vector<std::vector<std::uint8_t>> square_floors(grid);
-    for (std::size_t i = 0; i < floor_count; ++i) {
-        FloorPlane plane = part->floors[i];
-        // The plane's places are the cell's own: moved with the part's corner.
-        const auto moved = [](std::int16_t v, std::int32_t by) {
-            return static_cast<std::int16_t>(std::clamp<std::int32_t>(v - by, -32768, 32767));
-        };
-        plane.anchor_x = moved(plane.anchor_x, off_x), plane.anchor_z = moved(plane.anchor_z, off_z);
-        plane.bound[0] = moved(plane.bound[0], off_x), plane.bound[2] = moved(plane.bound[2], off_x);
-        plane.bound[1] = moved(plane.bound[1], off_z), plane.bound[3] = moved(plane.bound[3], off_z);
-        for (auto& corner : plane.corner) corner[0] = moved(corner[0], off_x), corner[1] = moved(corner[1], off_z);
-        c.floors.push_back(plane);
-        const auto& r = part->floor_rects[i];
-        const auto [c0, c1] = squares_in(r[0] - off_x, r[2] - 1 - off_x);
-        const auto [r0, r1] = squares_in(r[1] - off_z, r[3] - 1 - off_z);
+    c.columns = kSquares;
+    c.rows = kSquares;
+    const std::size_t grid = static_cast<std::size_t>(kSquares) * static_cast<std::size_t>(kSquares);
+    std::vector<std::vector<CellIndex>> square_edges(grid);
+    std::vector<std::vector<CellIndex>> square_floors(grid);
+    c.floors = std::move(p.floors);
+    for (std::size_t i = 0; i < c.floors.size(); ++i) {
+        const auto& r = p.floor_rects[i];
+        const auto [c0, c1] = squares_in(r[0], r[2] - 1);
+        const auto [r0, r1] = squares_in(r[1], r[3] - 1);
         for (int row = r0; row <= r1; ++row)
             for (int col = c0; col <= c1; ++col)
-                square_floors[static_cast<std::size_t>(row * squares + col)].push_back(static_cast<std::uint8_t>(i));
+                square_floors[static_cast<std::size_t>(row * kSquares + col)].push_back(static_cast<CellIndex>(i));
     }
-    for (const CellCollision::Glow& g : part->glows) {
-        CellCollision::Glow moved = g;
-        moved.position.x = static_cast<std::int16_t>(g.position.x - off_x);
-        moved.position.z = static_cast<std::int16_t>(g.position.z - off_z);
-        c.glows.push_back(moved);
-    }
-    std::size_t left_out = 0;
-    for (const Segment& g : part->segments) {
-        Segment s = g;
-        s.ax -= off_x, s.bx -= off_x, s.az -= off_z, s.bz -= off_z;
-        if (c.edges.size() >= kMaxEdges) {
-            ++left_out;
-            continue;
-        }
-        if (!fits(s.ax) || !fits(s.az) || !fits(s.bx) || !fits(s.bz)) {
-            problems.push_back(here + ": a wall reaches more than 128 m from the cell; left out");
+    c.glows = std::move(p.glows);
+    for (Segment s : p.segments) {
+        const auto long_side = [](const Segment& g) {
+            const double dx = g.bx - g.ax, dz = g.bz - g.az;
+            return std::sqrt(dx * dx + dz * dz);
+        };
+        if ((!fits(s.ax) || !fits(s.az) || !fits(s.bx) || !fits(s.bz) || long_side(s) > 32767.0) && !cut_to_cell(s)) {
             continue;
         }
         const double dx = s.bx - s.ax, dz = s.bz - s.az;
-        const double length = std::sqrt(dx * dx + dz * dz);
-        if (length < 1.0 || length > 32767.0) {
+        const double length = long_side(s);
+        if (length < 1.0) {
             continue;
         }
         WallEdge e;
         e.dir_x = static_cast<std::int16_t>(std::lround(dx / length * 4096.0));
         e.dir_z = static_cast<std::int16_t>(std::lround(dz / length * 4096.0));
         e.length = static_cast<std::int16_t>(std::lround(length));
-        e.start_vertex = static_cast<std::uint8_t>(c.vertices.size());
-        e.end_vertex = static_cast<std::uint8_t>(c.vertices.size() + 1);
-        e.floor_left = kNoFloor;  // no floor on either side: a wall from both
-        e.floor_right = kNoFloor;
+        e.start_vertex = static_cast<CellIndex>(c.vertices.size());
+        e.end_vertex = static_cast<CellIndex>(c.vertices.size() + 1);
+        e.floor_left = kNoCellIndex;  // no floor on either side: a wall from both
+        e.floor_right = kNoCellIndex;
         c.vertices.push_back(Point3{static_cast<std::int16_t>(s.ax), s.top, static_cast<std::int16_t>(s.az)});
         c.vertices.push_back(Point3{static_cast<std::int16_t>(s.bx), s.top_b, static_cast<std::int16_t>(s.bz)});
-        const auto index = static_cast<std::uint8_t>(c.edges.size());
+        const auto index = static_cast<CellIndex>(c.edges.size());
         c.edges.push_back(e);
         const auto [c0, c1] = squares_in(std::min(s.ax, s.bx) - kSquare, std::max(s.ax, s.bx) + kSquare);
         const auto [r0, r1] = squares_in(std::min(s.az, s.bz) - kSquare, std::max(s.az, s.bz) + kSquare);
         for (int row = r0; row <= r1; ++row)
             for (int col = c0; col <= c1; ++col)
-                square_edges[static_cast<std::size_t>(row * squares + col)].push_back(index);
+                square_edges[static_cast<std::size_t>(row * kSquares + col)].push_back(index);
     }
-    if (left_out != 0) {
-        problems.push_back(here + ": more than " + std::to_string(kMaxEdges) + " walls; " + std::to_string(left_out) +
-                           " left out");
-    }
-    for (std::size_t k = 0; k < square_edges.size(); ++k) {
-        c.squares.push_back(SquareLists{static_cast<std::int16_t>(c.edge_pool.size()),
-                                        static_cast<std::int16_t>(c.floor_pool.size())});
+    for (std::size_t k = 0; k < grid; ++k) {
+        c.squares.push_back(SquareLists{static_cast<std::int32_t>(c.edge_pool.size()),
+                                        static_cast<std::int32_t>(c.floor_pool.size())});
         c.edge_pool.insert(c.edge_pool.end(), square_edges[k].begin(), square_edges[k].end());
         c.floor_pool.insert(c.floor_pool.end(), square_floors[k].begin(), square_floors[k].end());
     }
     c.squares.push_back(
-        SquareLists{static_cast<std::int16_t>(c.edge_pool.size()), static_cast<std::int16_t>(c.floor_pool.size())});
-    if (c.edge_pool.size() > 32767 || c.floor_pool.size() > 32767) {
-        problems.push_back(here + ": too many walls and floors in one cell; left out");
-        return;
-    }
-    c.floor_pool_size_field = static_cast<std::uint16_t>(c.floor_pool.size());
+        SquareLists{static_cast<std::int32_t>(c.edge_pool.size()), static_cast<std::int32_t>(c.floor_pool.size())});
+    // The stored count is a field of the game's cell files; nothing reads it for a built cell.
+    c.floor_pool_size_field = static_cast<std::uint16_t>(std::min<std::size_t>(c.floor_pool.size(), 0xFFFF));
+    added.marks.assign(std::max<std::size_t>(c.edges.size(), 256), 0);
+    if (p.far_height) problems.push_back(where + ": a height further than 128 m from the map's zero is held at 128 m");
+    if (p.steep) problems.push_back(where + ": a floor steeper than 8 m of height a metre is made that steep");
     if (!c.empty() || !c.glows.empty()) {
         out.push_back(std::move(added));
     }
@@ -263,9 +231,8 @@ std::vector<AddedCell> build_added_cells(std::span<const AddedFloor> floors, std
                     for (int k = 0; k < 3; ++k) {
                         x[k] = (f.outline[t[k]][0] >> 4) - ox, z[k] = (f.outline[t[k]][2] >> 4) - oz;
                         y[k] = f.outline[t[k]][1] >> 4;
-                        if (!fits(static_cast<std::int32_t>(x[k])) || !fits(static_cast<std::int32_t>(z[k]))) return;
-                        plane.corner[k][0] = static_cast<std::int16_t>(x[k]);
-                        plane.corner[k][1] = static_cast<std::int16_t>(z[k]);
+                        plane.corner[k][0] = static_cast<std::int32_t>(x[k]);
+                        plane.corner[k][1] = static_cast<std::int32_t>(z[k]);
                     }
                     // The plane through the three corners, told as the cell's planes are: a height at an anchor
                     // and the height gained per unit along x and along z.
@@ -273,12 +240,20 @@ std::vector<AddedCell> build_added_cells(std::span<const AddedFloor> floors, std
                     if (std::abs(det) < 1.0) return;
                     const double sx = ((y[1] - y[0]) * (z[2] - z[0]) - (y[2] - y[0]) * (z[1] - z[0])) / det;
                     const double sz = ((x[1] - x[0]) * (y[2] - y[0]) - (x[2] - x[0]) * (y[1] - y[0])) / det;
-                    plane.anchor_x = plane.corner[0][0];
-                    plane.anchor_z = plane.corner[0][1];
-                    plane.base_height = static_cast<std::int16_t>(std::clamp(y[0], -32768.0, 32767.0));
-                    plane.slope_x = static_cast<std::int16_t>(std::clamp(std::round(sx * 4096.0), -32767.0, 32767.0));
-                    plane.slope_z = static_cast<std::int16_t>(std::clamp(std::round(sz * 4096.0), -32767.0, 32767.0));
                     Pending& p = cells[{cx, cz}];
+                    // The anchor is the first corner, or, when that lies too far for the cell's numbers, the point
+                    // of the cell nearest to it with the plane's height there.
+                    double anchor_x = x[0], anchor_z = z[0], anchor_y = y[0];
+                    if (!fits(plane.corner[0][0]) || !fits(plane.corner[0][1])) {
+                        anchor_x = std::clamp<double>(x[0], 0, kCellQ8);
+                        anchor_z = std::clamp<double>(z[0], 0, kCellQ8);
+                        anchor_y = std::round(y[0] + sx * (anchor_x - x[0]) + sz * (anchor_z - z[0]));
+                    }
+                    plane.anchor_x = static_cast<std::int16_t>(anchor_x);
+                    plane.anchor_z = static_cast<std::int16_t>(anchor_z);
+                    plane.base_height = held_height(static_cast<std::int64_t>(anchor_y), p);
+                    plane.slope_x = held_slope(std::round(sx * 4096.0), p);
+                    plane.slope_z = held_slope(std::round(sz * 4096.0), p);
                     p.floors.push_back(plane);
                     p.floor_rects.push_back({(lo_x >> 4) - ox, (lo_z >> 4) - oz, (hi_x >> 4) - ox + 1,
                                              (hi_z >> 4) - oz + 1});
@@ -293,10 +268,10 @@ std::vector<AddedCell> build_added_cells(std::span<const AddedFloor> floors, std
                 each_cell(std::min(a[0], b[0]) - reach, std::min(a[2], b[2]) - reach, std::max(a[0], b[0]) + reach,
                           std::max(a[2], b[2]) + reach, [&](std::int32_t cx, std::int32_t cz) {
                               const std::int32_t ox = cx * kCellQ8, oz = cz * kCellQ8;
-                              cells[{cx, cz}].segments.push_back(
-                                  {(a[0] >> 4) - ox, (a[2] >> 4) - oz, (b[0] >> 4) - ox, (b[2] >> 4) - oz,
-                                   static_cast<std::int16_t>((a[1] >> 4) + lift),
-                                   static_cast<std::int16_t>((b[1] >> 4) + lift)});
+                              Pending& p = cells[{cx, cz}];
+                              p.segments.push_back({(a[0] >> 4) - ox, (a[2] >> 4) - oz, (b[0] >> 4) - ox,
+                                                    (b[2] >> 4) - oz, held_height((a[1] >> 4) + lift, p),
+                                                    held_height((b[1] >> 4) + lift, p)});
                           });
             }
             continue;
@@ -304,7 +279,7 @@ std::vector<AddedCell> build_added_cells(std::span<const AddedFloor> floors, std
         each_cell(f.x0, f.z0, f.x1 - 1, f.z1 - 1, [&](std::int32_t cx, std::int32_t cz) {
             Pending& p = cells[{cx, cz}];
             FloorPlane plane;
-            plane.base_height = static_cast<std::int16_t>(f.y >> 4);
+            plane.base_height = held_height(f.y >> 4, p);
             plane.ground_type = f.ground;
             const std::int32_t ox = cx * kCellQ8, oz = cz * kCellQ8;
             if (f.slope_x != 0 || f.slope_z != 0) {
@@ -315,14 +290,14 @@ std::vector<AddedCell> build_added_cells(std::span<const AddedFloor> floors, std
                                             ((static_cast<std::int64_t>(f.slope_z) * (az - z0)) >> 12);
                 plane.anchor_x = static_cast<std::int16_t>(ax);
                 plane.anchor_z = static_cast<std::int16_t>(az);
-                plane.base_height = static_cast<std::int16_t>(std::clamp<std::int64_t>(height, -32768, 32767));
-                plane.slope_x = static_cast<std::int16_t>(std::clamp(f.slope_x, -32767, 32767));
-                plane.slope_z = static_cast<std::int16_t>(std::clamp(f.slope_z, -32767, 32767));
+                plane.base_height = held_height(height, p);
+                plane.slope_x = held_slope(f.slope_x, p);
+                plane.slope_z = held_slope(f.slope_z, p);
                 plane.bounded = true;
-                plane.bound[0] = static_cast<std::int16_t>(std::clamp(x0, 0, kCellQ8));
-                plane.bound[1] = static_cast<std::int16_t>(std::clamp(z0, 0, kCellQ8));
-                plane.bound[2] = static_cast<std::int16_t>(std::clamp((f.x1 >> 4) - ox, 0, kCellQ8));
-                plane.bound[3] = static_cast<std::int16_t>(std::clamp((f.z1 >> 4) - oz, 0, kCellQ8));
+                plane.bound[0] = std::clamp(x0, 0, kCellQ8);
+                plane.bound[1] = std::clamp(z0, 0, kCellQ8);
+                plane.bound[2] = std::clamp((f.x1 >> 4) - ox, 0, kCellQ8);
+                plane.bound[3] = std::clamp((f.z1 >> 4) - oz, 0, kCellQ8);
             }
             p.floors.push_back(plane);
             p.floor_rects.push_back({(f.x0 >> 4) - ox, (f.z0 >> 4) - oz, (f.x1 >> 4) - ox, (f.z1 >> 4) - oz});
@@ -337,9 +312,10 @@ std::vector<AddedCell> build_added_cells(std::span<const AddedFloor> floors, std
             each_cell(std::min(a[0], b[0]) - reach, std::min(a[1], b[1]) - reach, std::max(a[0], b[0]) + reach,
                       std::max(a[1], b[1]) + reach, [&](std::int32_t cx, std::int32_t cz) {
                           const std::int32_t ox = cx * kCellQ8, oz = cz * kCellQ8;
-                          cells[{cx, cz}].segments.push_back({(a[0] >> 4) - ox, (a[1] >> 4) - oz, (b[0] >> 4) - ox,
-                                                              (b[1] >> 4) - oz, static_cast<std::int16_t>(w.top >> 4),
-                                                              static_cast<std::int16_t>(w.top >> 4)});
+                          Pending& p = cells[{cx, cz}];
+                          const std::int16_t top = held_height(w.top >> 4, p);
+                          p.segments.push_back(
+                              {(a[0] >> 4) - ox, (a[1] >> 4) - oz, (b[0] >> 4) - ox, (b[1] >> 4) - oz, top, top});
                       });
         }
     }
@@ -356,7 +332,7 @@ std::vector<AddedCell> build_added_cells(std::span<const AddedFloor> floors, std
     out.reserve(cells.size());
     for (auto& [key, p] : cells) {
         const std::string where = "map cell (" + std::to_string(key.first) + ", " + std::to_string(key.second) + ")";
-        emit_part(p, key.first * kCellQ8, key.second * kCellQ8, 0, 0, kSquares, where, problems, out);
+        emit_cell(p, key.first * kCellQ8, key.second * kCellQ8, where, problems, out);
     }
     return out;
 }

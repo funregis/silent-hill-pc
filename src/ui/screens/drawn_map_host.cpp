@@ -61,7 +61,7 @@ namespace json = sh::json;
 
 constexpr float kQ12 = 4096.0f;
 constexpr float kTwoPi = 6.28318530718f;
-constexpr std::uint8_t kNoFloor = 255;
+constexpr sh::world::CellIndex kNoFloor = sh::world::kNoCellIndex;
 // The strokes' picture is made at the paper's size on screen, up to this width; wider it is stretched.
 constexpr int kMaxPictureWidth = 2048;
 // The sheet stands in for a 320x240 page of the map screen.
@@ -232,7 +232,7 @@ void build_geometry(MapData& data) {
             return std::nullopt;
         }
         const sh::world::GroundSample s = sh::world::sample_ground(
-            &it->second, sh::world::VisitLedger{&pass, std::span<std::uint8_t, 256>(marks)}, qx, qz, 0xFFFFu);
+            &it->second, sh::world::VisitLedger{&pass, std::span<std::uint8_t>(marks)}, qx, qz, 0xFFFFu);
         if (s.ground_type == 0) {
             return std::nullopt;
         }

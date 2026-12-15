@@ -35,7 +35,7 @@ using sh::world::Pillar;
 using sh::world::Vec3;
 using sh::world::WallEdge;
 
-constexpr std::uint8_t kNoFloor = 255;
+constexpr world::CellIndex kNoFloor = world::kNoCellIndex;
 constexpr double kQ8 = 256.0;    // collision data units per metre
 constexpr double kQ12 = 4096.0;  // world units per metre
 
@@ -368,7 +368,7 @@ const CollisionView::Touched* CollisionView::touched(const CellCollision* cell, 
     return nullptr;
 }
 
-void CollisionView::on_wall(void* user, const ActiveCell& cell, std::uint8_t edge, const EdgeTop& top,
+void CollisionView::on_wall(void* user, const ActiveCell& cell, world::CellIndex edge, const EdgeTop& top,
                             MoveTouch touch) {
     static_cast<CollisionView*>(user)->touch(cell, false, edge, touch, top);
 }

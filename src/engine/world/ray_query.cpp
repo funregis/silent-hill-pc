@@ -12,7 +12,7 @@ namespace sh::world {
 
 namespace {
 
-constexpr std::uint8_t kNone = 255;
+constexpr CellIndex kNone = kNoCellIndex;
 constexpr std::uint8_t kGroundDefault = 0;
 constexpr std::uint8_t kGroundNothing = 12;
 constexpr std::uint8_t kLedgerWrap = 252;
@@ -64,7 +64,7 @@ bool group_enabled(std::uint16_t groups, int bit) {
     return ((groups >> bit) & 1) != 0;
 }
 
-bool open_side(const CellCollision& cell, std::uint8_t floor) {
+bool open_side(const CellCollision& cell, CellIndex floor) {
     if (floor == kNone) {
         return true;
     }
@@ -263,7 +263,7 @@ void check_square(const Ray& ray, const LocalRay& local, const CellCollision& ce
                   std::size_t square, Best& best) {
     const std::uint8_t pass = *ledger.pass;
     for (int k = cell.squares[square].first; k < cell.squares[square + 1].first; ++k) {
-        const std::uint8_t index = cell.edge_pool[static_cast<std::size_t>(k)];
+        const CellIndex index = cell.edge_pool[static_cast<std::size_t>(k)];
         if (pass < ledger.marks[index]) {
             continue;
         }

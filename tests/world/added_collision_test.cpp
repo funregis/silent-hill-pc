@@ -9,6 +9,7 @@
 #include "formats/convert/mapdata/mapdata.h"
 
 #include <algorithm>
+#include <chrono>
 #include <string>
 #include <vector>
 
@@ -239,81 +240,106 @@ SH_TEST(added_collision_reads_outline_and_edges) {
         R"({"solids": [{"id": "m:room", "floor": [0, 0, 1, 1], "outline": [[1, 0, 1], [4, 0, 2]]}]})", warnings));
 }
 
-SH_TEST(added_collision_crowded_cell_is_cut_into_parts_and_loses_nothing) {
-    // One 40 m map cell (x 0..40, z -280..-240) with more walls and floors than a cell can number: 200 walls a
-    // metre long and 300 floors a metre square, each at a height of its own. The ones made last are in the game
-    // like the first.
+SH_TEST(added_collision_cell_holds_thousands_of_walls_and_floors) {
+    // One 40 m map cell (x 0..40, z -280..-240) with 5000 walls 0.3 m long and 5000 floors 0.4 x 0.8 m, each floor
+    // at a height of its own.
+    constexpr int kCount = 5000, kAcross = 100;
+    const auto wall_x = [](int i) { return 1.2 + (i % kAcross) * 0.37; };
+    const auto wall_z = [](int i) { return -278.8 + (i / kAcross) * 0.75; };
     std::vector<w::AddedWall> walls;
-    for (int i = 0; i < 200; ++i) {
-        const double x = 1.5 + (i % 20) * 1.9, z = -278.5 + (i / 20) * 3.9;
-        walls.push_back({{{m(x), m(z)}, {m(x), m(z + 1.0)}}, m(-2.5)});
-    }
     std::vector<w::AddedFloor> floors;
-    for (int i = 0; i < 300; ++i) {
-        const int x = i % 20 * 2, z = -280 + i / 20 * 2;
-        floors.push_back({m(x), m(z), m(x + 1), m(z + 1), -16 * (i + 1), 3});  // heights the cell keeps exactly
+    for (int i = 0; i < kCount; ++i) {
+        walls.push_back({{{m(wall_x(i)), m(wall_z(i))}, {m(wall_x(i)), m(wall_z(i) + 0.3)}}, m(-2.5)});
+        w::AddedFloor f;
+        f.x0 = (i % kAcross) * 1638, f.z0 = m(-280) + (i / kAcross) * 3276;
+        f.x1 = f.x0 + 1638, f.z1 = f.z0 + 3276;
+        f.y = -16 * (i + 1);  // heights the cell keeps exactly
+        // An outline, so that the floor ends at its own edges (a plain rectangle covers the squares it reaches).
+        f.outline = {{f.x0, f.y, f.z0}, {f.x1, f.y, f.z0}, {f.x1, f.y, f.z1}, {f.x0, f.y, f.z1}};
+        f.ground = 3;
+        floors.push_back(f);
     }
     std::vector<std::string> problems;
     std::vector<w::AddedCell> cells = w::build_added_cells(floors, walls, problems);
     SH_CHECK(problems.empty());
-    SH_CHECK(cells.size() > 1);
-    // The parts tile the cell: no point of it is in two of them.
-    const auto part_at = [&cells](std::int32_t x, std::int32_t z) {
-        w::AddedCell* found = nullptr;
-        int count = 0;
-        for (w::AddedCell& a : cells) {
-            const std::int32_t dx = (x >> 4) - a.origin_x, dz = (z >> 4) - a.origin_z;
-            if (dx < 0 || dz < 0 || dx >= a.cell.square_size * a.cell.columns ||
-                dz >= a.cell.square_size * a.cell.rows)
-                continue;
-            found = &a;
-            ++count;
-        }
-        return count == 1 ? found : nullptr;
-    };
-    for (const w::AddedCell& a : cells) {
-        SH_CHECK(a.cell.edges.size() <= 127 && a.cell.floors.size() <= 255);
-        SH_CHECK(a.cell.squares.size() == static_cast<std::size_t>(a.cell.columns) * a.cell.rows + 1);
-    }
-    // Every floor gives its own height in its middle.
+    SH_CHECK(cells.size() == 1);
+    w::AddedCell& a = cells[0];
+    SH_CHECK(a.cell.edges.size() == kCount && a.cell.floors.size() == 2 * kCount && a.marks.size() == kCount);
+    SH_CHECK(a.cell.columns == 40 && a.cell.rows == 40 && a.cell.squares.size() == 1601);
+
+    const w::PlacedCell placed{&a.cell, a.origin_x, a.origin_z};
     int grounded = 0;
-    for (int i = 0; i < 300; ++i) {
-        const std::int32_t x = m(i % 20 * 2 + 0.5), z = m(-280 + i / 20 * 2 + 0.5);
-        w::AddedCell* a = part_at(x, z);
-        if (a == nullptr) continue;
-        const w::PlacedCell placed{&a->cell, a->origin_x, a->origin_z};
-        const w::GroundSample g = w::sample_ground(&placed, w::VisitLedger{&a->pass, a->marks}, x, z, 1);
-        grounded += g.height == -16 * (i + 1) && g.ground_type == 3;
+    for (int i = 0; i < kCount; ++i) {
+        const w::AddedFloor& f = floors[static_cast<std::size_t>(i)];
+        const w::GroundSample g =
+            w::sample_ground(&placed, w::VisitLedger{&a.pass, a.marks}, f.x0 + 400, f.z0 + 2400, 1);
+        grounded += g.height == f.y && g.ground_type == 3;
     }
-    SH_CHECK(grounded == 300);
-    // Every wall stops a walker who comes at its middle from the west, also one that stands on a line between parts.
+    SH_CHECK(grounded == kCount);
+
+    // A thin walker comes at the middle of every wall from the west and is stopped; through the gap beside the
+    // wall he walks on.
+    const std::vector<w::ActiveCell> active_cells{active(a)};
+    const auto walk = [&active_cells](double x, double z) {
+        w::MoveCylinder cyl;
+        cyl.position = w::Vec3{m(x), 0, m(z)};
+        cyl.bottom = 0;
+        cyl.top = -6000;
+        cyl.radius = m(0.05);
+        cyl.collision_state = 1;
+        return w::move_cylinder(cyl, w::Vec3{m(0.3), 0, 0}, active_cells, {}, {}, {}, 0xFFFF, w::MoveOptions{})
+            .offset.x;
+    };
+    int stopped = 0, passed = 0;
+    for (int i = 0; i < kCount; ++i) {
+        stopped += walk(wall_x(i) - 0.15, wall_z(i) + 0.15) < m(0.15);
+        passed += walk(wall_x(i) - 0.15, wall_z(i) + 0.55) == m(0.3);
+    }
+    SH_CHECK(stopped == kCount);
+    SH_CHECK(passed == kCount);
+    // A step in such a cell costs what a step among a few walls does: the squares list only what is near. The
+    // bound is loose (a step is a few microseconds), it is there to catch a walk over every wall of the cell.
+    const auto began = std::chrono::steady_clock::now();
+    std::int64_t sum = 0;
+    for (int round = 0; round < 4; ++round)
+        for (int i = 0; i < kCount; ++i) sum += walk(wall_x(i) - 0.15, wall_z(i) + 0.15);
+    const double each_us =
+        std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - began).count() / (4.0 * kCount);
+    SH_CHECK(sum != 0);
+    SH_CHECK(each_us < 250.0);
+}
+
+SH_TEST(added_collision_leaves_nothing_out) {
+    // 200 walls through one point: all of them are in the cell.
+    std::vector<w::AddedWall> walls;
+    for (int i = 0; i < 200; ++i) walls.push_back({{{m(10), m(-260)}, {m(10.5 + i * 0.001), m(-259.5)}}, m(-2.5)});
+    std::vector<std::string> problems;
+    std::vector<w::AddedCell> cells = w::build_added_cells({}, walls, problems);
+    SH_CHECK(problems.empty() && cells.size() == 1 && cells[0].cell.edges.size() == 200);
+
+    // A wall 400 m long, longer than a cell's numbers reach, stands in every cell it crosses.
+    walls = {{{{m(-150), m(-260.3)}, {m(250), m(-259.7)}}, m(-2.5)}};
+    cells = w::build_added_cells({}, walls, problems);
+    SH_CHECK(problems.empty() && cells.size() == 11);
     std::vector<w::ActiveCell> active_cells;
     for (w::AddedCell& a : cells) active_cells.push_back(active(a));
     int stopped = 0;
-    for (int i = 0; i < 200; ++i) {
-        const double x = 1.5 + (i % 20) * 1.9, z = -278.5 + (i / 20) * 3.9;
+    for (int x = -149; x < 250; x += 3) {
         w::MoveCylinder cyl;
-        cyl.position = w::Vec3{m(x - 0.6), 0, m(z + 0.5)};
+        cyl.position = w::Vec3{m(x), 0, m(-261)};
         cyl.bottom = 0;
         cyl.top = -6000;
         cyl.radius = m(0.3);
         cyl.collision_state = 1;
         const w::MoveResult r =
-            w::move_cylinder(cyl, w::Vec3{m(1.0), 0, 0}, active_cells, {}, {}, {}, 0xFFFF, w::MoveOptions{});
-        stopped += r.offset.x < m(0.5);
+            w::move_cylinder(cyl, w::Vec3{0, 0, m(2.0)}, active_cells, {}, {}, {}, 0xFFFF, w::MoveOptions{});
+        stopped += r.offset.z < m(1.0);
     }
-    SH_CHECK(stopped == 200);
-}
+    SH_CHECK(stopped == 133);
 
-SH_TEST(added_collision_says_what_a_part_cannot_hold) {
-    // 200 walls through one point cannot be cut apart: the smallest part holds 127 and names how many it left out.
-    std::vector<w::AddedWall> walls;
-    for (int i = 0; i < 200; ++i) walls.push_back({{{m(10), m(-260)}, {m(10.5 + i * 0.001), m(-259.5)}}, m(-2.5)});
-    std::vector<std::string> problems;
-    const std::vector<w::AddedCell> cells = w::build_added_cells({}, walls, problems);
-    SH_CHECK(!problems.empty());
-    SH_CHECK(std::any_of(problems.begin(), problems.end(), [](const std::string& p) {
-        return p.find("more than 127 walls; 73 left out") != std::string::npos &&
-               p.find("5 m square") != std::string::npos;
-    }));
+    // What a cell cannot keep as given is said: a floor 200 m up is held at 128 m.
+    w::AddedFloor high;
+    high.x0 = m(1), high.z0 = m(-270), high.x1 = m(3), high.z1 = m(-268), high.y = m(-200);
+    cells = w::build_added_cells(std::vector<w::AddedFloor>{high}, {}, problems);
+    SH_CHECK(problems.size() == 1 && problems[0].find("128 m") != std::string::npos && cells.size() == 1);
 }

@@ -1,9 +1,8 @@
 #pragma once
 
 // Collision a mod adds to a map where the area has none (maps/<map>/mod_collision.json): flat floors and walls,
-// built into cells of the same kind the area's own collision is, one per 40 m map cell they reach (or several
-// smaller ones where a map cell is crowded), so that every world query (movement, ground, rays) walks them like the
-// map's cells.
+// built into cells of the same kind the area's own collision is, one per 40 m map cell they reach, so that every world
+// query (movement, ground, rays) walks them like the map's cells.
 
 #include "engine/world/cell_collision.h"
 
@@ -53,12 +52,12 @@ struct AddedCell {
     std::int32_t origin_x = 0;  // Q.8, the corner of the map cell
     std::int32_t origin_z = 0;
     std::uint8_t pass = 0;
-    std::array<std::uint8_t, 256> marks{};
+    std::vector<std::uint8_t> marks;  // one per wall, never fewer than 256
 };
 
-// Builds the cells. A cell holds at most 127 walls and 255 floors: a map cell with more is cut into four smaller
-// cells (down to 5 m squares), each with what reaches it. Only what does not fit the smallest is left out, and said in
-// `problems`.
+// Builds the cells. A cell holds any number of walls and floors and nothing is left out. What a cell cannot keep as
+// given is said in `problems`: a height further than 128 m from the map's zero and a slope over 8 (both are held at
+// that).
 std::vector<AddedCell> build_added_cells(std::span<const AddedFloor> floors, std::span<const AddedWall> walls,
                                          std::vector<std::string>& problems, std::span<const AddedGlow> glows = {});
 

@@ -32,9 +32,6 @@ Vec3 v3(const me::Vec3& a) { return {a[0], a[1], a[2]}; }
 
 constexpr const char* kAuto = "_auto_";
 constexpr const char* kKept = "_kept_";
-// What one 40 m cell of added collision holds (engine/world/added_collision.cpp).
-constexpr int kCellWalls = 127;
-constexpr int kCellFloors = 255;
 
 // What the collision is read from: whole models, or the selected faces of the mesh being edited.
 struct Source {
@@ -214,48 +211,6 @@ void tick_by(Shown& shown, const Choice& c) {
         const bool kind = c.kinds[kind_of(shown.made.walls[i])];
         shown.wall_on[i] = (kind ? !among(c.walls_off, m) : among(c.walls_on, m)) ? 1 : 0;
     }
-}
-
-// The fullest 5 m square with the document's own collision counted in: "" when everything fits. The engine cuts a
-// crowded 40 m cell down to such squares (world/added_collision.h) and leaves out only what one of them cannot hold.
-std::string cell_limits(const cg::Generated& g, const std::string& replaced) {
-    std::map<std::pair<int, int>, std::array<int, 2>> cells;
-    constexpr double kPart = 5.0;
-    const auto cell = [](double v) { return static_cast<int>(std::floor(v / kPart)); };
-    const auto wall = [&](const me::Point& a, const me::Point& b) {
-        // A wall also belongs to the cells a metre round it.
-        for (int cz = cell(std::min(a[1], b[1]) - 1.0); cz <= cell(std::max(a[1], b[1]) + 1.0); ++cz)
-            for (int cx = cell(std::min(a[0], b[0]) - 1.0); cx <= cell(std::max(a[0], b[0]) + 1.0); ++cx)
-                ++cells[{cx, cz}][0];
-    };
-    const auto floor = [&](const std::vector<me::Vec3>& outline, const std::vector<int>& edges) {
-        if (outline.size() < 3) return;
-        cells[{cell(outline[0][0]), cell(outline[0][2])}][1] += static_cast<int>(outline.size()) - 2;
-        for (std::size_t i = 0; i < edges.size() && i < outline.size(); ++i) {
-            const me::Vec3 &a = outline[i], &b = outline[(i + 1) % outline.size()];
-            if (edges[i] != 0) wall({a[0], a[2]}, {b[0], b[2]});
-        }
-    };
-    for (const cg::Floor& f : g.floors) floor(f.outline, f.edges);
-    for (const cg::Wall& w : g.walls)
-        for (std::size_t i = 0; i + 1 < w.line.size(); ++i) wall(w.line[i], w.line[i + 1]);
-    for (const me::Item& it : doc()->items()) {
-        if (!replaced.empty() && it.id.starts_with(replaced)) continue;
-        if (it.kind == me::Kind::Floor && !it.outline.empty()) floor(it.outline, it.edges);
-        if (it.kind == me::Kind::Floor && it.outline.empty() && it.points.size() == 2)
-            ++cells[{cell(it.points[0][0]), cell(it.points[0][1])}][1];
-        if (it.kind == me::Kind::Wall)
-            for (std::size_t i = 0; i + 1 < it.points.size(); ++i) wall(it.points[i], it.points[i + 1]);
-    }
-    int walls = 0, floors = 0;
-    for (const auto& [at, n] : cells) walls = std::max(walls, n[0]), floors = std::max(floors, n[1]);
-    if (walls <= kCellWalls && floors <= kCellFloors) return {};
-    char text[240];
-    std::snprintf(text, sizeof(text),
-                  "TOO MUCH IN ONE 5 m SQUARE of the map: %d wall pieces (it holds %d), %d floor triangles (it holds "
-                  "%d). The game leaves the rest out: raise the tolerance or join thin walls.",
-                  walls, kCellWalls, floors, kCellFloors);
-    return text;
 }
 
 bool same_place(const me::Item& kept, const cg::Floor& f) {
@@ -472,8 +427,6 @@ Result<std::string> make_shown() {
                   names.base.c_str(), floors, walls, old.size(), stay, words(g).c_str());
     State& s = state();
     s.status = text;
-    const std::string limits = cell_limits(cg::Generated{}, {});
-    if (!limits.empty()) s.status += "; " + limits;
     return R::ok(s.status);
 }
 
@@ -829,9 +782,6 @@ void colgen_rows() {
     const cg::Generated chosen = ticked(s_shown);
     ImGui::TextWrapped("will be made: %s", words(chosen).c_str());
     ImGui::TextDisabled("%s", left_out(s_shown.made).c_str());
-    if (const std::string limits = cell_limits(chosen, source.faces.empty() ? names.replaced : std::string());
-        !limits.empty())
-        ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.3f, 1.0f), "%s", limits.c_str());
     if (ImGui::Button(old > 0 ? "update the collision of this model" : "make the collision")) failed(make_shown());
     ImGui::SameLine();
     if (ImGui::Button("cancel")) s_shown = Shown{};

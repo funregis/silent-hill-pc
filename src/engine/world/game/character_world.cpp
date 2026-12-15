@@ -673,9 +673,9 @@ GroundSample peek_ground(std::int32_t x, std::int32_t z) {
     const bool found = ground_site(placed, ledger, x, z);
     // The query stamps the ledger it walks: it gets a copy, so the game's next query finds its own untouched.
     std::uint8_t pass = *ledger.pass;
-    std::array<std::uint8_t, 256> marks;
-    std::memcpy(marks.data(), ledger.marks.data(), marks.size());
-    return sample_ground(found ? &placed : nullptr, VisitLedger{&pass, std::span<std::uint8_t, 256>(marks)}, x, z,
+    static std::vector<std::uint8_t> marks;
+    marks.assign(ledger.marks.begin(), ledger.marks.end());
+    return sample_ground(found ? &placed : nullptr, VisitLedger{&pass, std::span<std::uint8_t>(marks)}, x, z,
                          active_triggers().groups);
 }
 
