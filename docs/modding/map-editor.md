@@ -346,7 +346,7 @@ The *Map editor* panel shows the full path of the folder being saved to. It is t
 
 ## Play from here
 
-*Play from here* saves, puts the player on the last picked point (or under the camera) and lets the game run on the map with the mod as saved. F2 comes back to the editor.
+*Play from here* saves what is not saved, puts the player on the last picked point (or under the camera), facing the way the editor's camera looked, and lets the game run on the map as it is on the screen: collision, objects, meshes, cameras, rooms and weather zones. The status bar says what was started (`playing from x y z with N floor(s), M wall(s) of the mod`). Where the point has no floor the game is not started and the status bar says so, instead of playing from somewhere else. Collision the game cannot take (more than 127 wall pieces or 255 floor triangles in one 5 m square) is named there in capitals, on *Save* too. F2 comes back to the editor.
 
 ## Console
 

@@ -187,6 +187,25 @@ void push_solids() {
     s_pushed = {d->revision(), map.added_solids_generation(), d};
 }
 
+std::string collision_left_out() {
+    push_solids();
+    const std::vector<std::string> problems = sh::world::game::added_collision_problems();
+    if (problems.empty()) return {};
+    std::string said = "COLLISION LEFT OUT OF THE GAME: ";
+    for (std::size_t i = 0; i < problems.size(); ++i) said += (i ? "; " : "") + problems[i];
+    return said;
+}
+
+std::string collision_counts() {
+    int floors = 0, walls = 0;
+    if (const me::Document* d = doc())
+        for (const me::Item& it : d->items()) {
+            floors += it.kind == me::Kind::Floor;
+            walls += it.kind == me::Kind::Wall;
+        }
+    return std::to_string(floors) + " floor(s), " + std::to_string(walls) + " wall(s) of the mod";
+}
+
 std::optional<double> ground_height(double x, double z) {
     const sh::world::game::SurfaceRecord ground = sh::world::game::surface_at(q12(x), q12(z));
     const double y = metres(ground.height);

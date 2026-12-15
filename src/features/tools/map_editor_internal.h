@@ -579,6 +579,10 @@ Result<std::string> collision_from_faces(int what = 0);
 
 // map_editor_ground.cpp: the document's floors, walls and foliage in the running map as they are edited; ramps.
 void push_solids();
+// The document's collision the game cannot take (a cell's limits), said for the author; empty when all of it plays.
+std::string collision_left_out();
+// "N floor(s), M wall(s) of the mod": the document's collision in numbers.
+std::string collision_counts();
 // The four corner heights of a floor: at (x0, z0), (x1, z0), (x1, z1), (x0, z1).
 std::array<double, 4> ramp_corners(const me::Item& floor);
 double ramp_height(const me::Item& floor, double x, double z);

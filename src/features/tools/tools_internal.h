@@ -7,6 +7,7 @@
 #pragma once
 
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -73,7 +74,11 @@ void room_stop_tick();
 void stand_on_floor();
 // The player to (x, z) metres: held there until the floor of the place has loaded, then the editor's camera goes
 // behind him. The play camera follows at once (gs::place_player).
-void teleport_player(double x, double z);
+// With `yaw_deg` he faces that way there (0 is +z, 90 is +x).
+void teleport_player(double x, double z, std::optional<double> yaw_deg = std::nullopt);
+// The teleport is still waiting for its floor; and what the last one could not do (empty when it stood him there).
+bool player_settling();
+std::string teleport_problem();
 // What the map overlays know of the loaded map's data, for the placement editor (map_overlays.cpp).
 struct EventInfo {
     std::string label;     // as the overlay labels it: the handler's name, the door's target, the kind

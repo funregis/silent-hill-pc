@@ -713,16 +713,20 @@ struct SettlingStop {
     sh::entities::Vec3 from{};  // where the player stood before the stop
     int waited = 0;
     int search = -1;  // looking for a floor: the index of the stop tried, -1 for a single stop
+    std::optional<std::int16_t> yaw;  // the way he faces there (Q12 turns); the way he faced when not set
 };
 SettlingStop s_stop;
+std::string s_stop_problem;
 
-void start_stop(std::int32_t x, std::int32_t z, const sh::entities::Vec3& from, int search) {
+void start_stop(std::int32_t x, std::int32_t z, const sh::entities::Vec3& from, int search,
+                std::optional<std::int16_t> yaw = std::nullopt) {
     s_stop = SettlingStop{};
     s_stop.active = true;
     s_stop.x = x;
     s_stop.z = z;
     s_stop.from = from;
     s_stop.search = search;
+    s_stop.yaw = yaw;
     // Half a second of game: the room around the new place loads and the player stands in it.
     sh::devtools::tool_mode().run_frames = 30;
     room_stop_tick();
@@ -735,10 +739,19 @@ void go_to_room_stop(const RoomStop& stop) {
     defer([x, z] { start_stop(x, z, gs::chara_position(0), -1); });
 }
 
-void teleport_player(double x, double z) {
+void teleport_player(double x, double z, std::optional<double> yaw_deg) {
     const std::int32_t qx = q12(x), qz = q12(z);
-    defer([qx, qz] { start_stop(qx, qz, gs::chara_position(0), -1); });
+    s_stop_problem.clear();
+    defer([qx, qz, yaw_deg] {
+        std::optional<std::int16_t> yaw;
+        if (yaw_deg) yaw = static_cast<std::int16_t>(std::lround(*yaw_deg / 360.0 * 4096.0) & 0xFFF);
+        start_stop(qx, qz, gs::chara_position(0), -1, yaw);
+    });
 }
+
+bool player_settling() { return s_stop.active; }
+
+std::string teleport_problem() { return s_stop_problem; }
 
 int map_event_count() { return event_count(); }
 
@@ -782,6 +795,10 @@ void room_stop_tick() {
         gs::place_player(s_stop.x, s_stop.z, known ? nullptr : &s_stop.from.y);
         if (known) {
             s_stop.on_floor = true;
+            if (s_stop.yaw) {
+                gs::set_chara_rotation_y(0, *s_stop.yaw);
+                gs::snap_camera_to_player();
+            }
         } else if (++s_stop.waited > kFloorWaitFrames) {
             const std::vector<RoomStop> stops = s_stop.search >= 0 ? room_stops() : std::vector<RoomStop>{};
             const int next = s_stop.search + 1;
@@ -791,8 +808,12 @@ void room_stop_tick() {
             }
             const std::int32_t y = s_stop.from.y;
             gs::place_player(s_stop.from.x, s_stop.from.z, &y);
-            SH_LOG("[EDITOR] no floor at (%.2f, %.2f)%s", metres(s_stop.x), metres(s_stop.z),
-                   s_stop.search >= 0 ? " nor at any room stop of the map" : "");
+            char said[160];
+            std::snprintf(said, sizeof said, "no floor at (%.2f, %.2f)%s: the character stays where he was",
+                          metres(s_stop.x), metres(s_stop.z),
+                          s_stop.search >= 0 ? " nor at any room stop of the map" : "");
+            s_stop_problem = said;
+            SH_LOG("[EDITOR] %s", said);
             s_stop.active = false;
             return;
         } else {

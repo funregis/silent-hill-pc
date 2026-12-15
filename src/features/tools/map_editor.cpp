@@ -2967,7 +2967,18 @@ void frame_update() {
     } else if (s_ui.projection_before != 0) {
         apply_lens();
     }
-    if (s_ui.play_in > 0 && --s_ui.play_in == 0 && is_active) leave_editor();
+    if (s_ui.play_in > 0 && --s_ui.play_in == 0 && is_active) {
+        if (player_settling()) {
+            s_ui.play_in = 1;  // the place's floor is still loading
+        } else if (const std::string problem = teleport_problem(); !problem.empty()) {
+            // Not played from somewhere else without a word.
+            s.status = "NOT PLAYING: " + problem +
+                       ". Put a floor there (Collision: draw a floor) or click a place with one";
+            SH_LOG("[MAPEDIT] %s", s.status.c_str());
+        } else {
+            leave_editor();
+        }
+    }
 }
 
 struct Install {
@@ -3261,6 +3272,7 @@ Result<std::string> save_all(bool reload) {
             said += "; " + cleaned.value();
         }
     }
+    if (const std::string left = collision_left_out(); !left.empty()) said += ". " + left;
     s.status = said;
     SH_LOG("[MAPEDIT] %s", said.c_str());
     s_ui.backups_read = false;
@@ -3461,11 +3473,17 @@ void play_from(const me::Vec3& point) {
         });
         return;
     }
-    teleport_player(point[0], point[2]);
+    // He looks the way the editor's camera looked: the play starts with the same thing in front of him.
+    double yaw = 0, pitch = 0;
+    camera_angles(&yaw, &pitch);
+    teleport_player(point[0], point[2], yaw);
     hold_events_in_play(s.play_holds_events);
     s_ui.play_in = 45;
-    s.status = "playing: F2 comes back to the editor";
-    SH_LOG("[MAPEDIT] play from %.2f %.2f", point[0], point[2]);
+    char at[96];
+    std::snprintf(at, sizeof at, "playing from %.2f %.2f %.2f with ", point[0], point[1], point[2]);
+    s.status = at + collision_counts() + ", as on screen; F2 comes back to the editor";
+    if (const std::string left = collision_left_out(); !left.empty()) s.status += ". " + left;
+    SH_LOG("[MAPEDIT] %s", s.status.c_str());
 }
 
 }  // namespace sh::tools::mapedit

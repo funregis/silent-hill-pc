@@ -35,7 +35,6 @@ constexpr const char* kKept = "_kept_";
 // What one 40 m cell of added collision holds (engine/world/added_collision.cpp).
 constexpr int kCellWalls = 127;
 constexpr int kCellFloors = 255;
-constexpr double kCell = 40.0;
 
 // What the collision is read from: whole models, or the selected faces of the mesh being edited.
 struct Source {
@@ -217,10 +216,12 @@ void tick_by(Shown& shown, const Choice& c) {
     }
 }
 
-// The fullest 40 m cell with the document's own collision counted in: "" when everything fits.
+// The fullest 5 m square with the document's own collision counted in: "" when everything fits. The engine cuts a
+// crowded 40 m cell down to such squares (world/added_collision.h) and leaves out only what one of them cannot hold.
 std::string cell_limits(const cg::Generated& g, const std::string& replaced) {
     std::map<std::pair<int, int>, std::array<int, 2>> cells;
-    const auto cell = [](double v) { return static_cast<int>(std::floor(v / kCell)); };
+    constexpr double kPart = 5.0;
+    const auto cell = [](double v) { return static_cast<int>(std::floor(v / kPart)); };
     const auto wall = [&](const me::Point& a, const me::Point& b) {
         // A wall also belongs to the cells a metre round it.
         for (int cz = cell(std::min(a[1], b[1]) - 1.0); cz <= cell(std::max(a[1], b[1]) + 1.0); ++cz)
@@ -251,8 +252,8 @@ std::string cell_limits(const cg::Generated& g, const std::string& replaced) {
     if (walls <= kCellWalls && floors <= kCellFloors) return {};
     char text[240];
     std::snprintf(text, sizeof(text),
-                  "too much for one 40 m cell of the map: %d wall pieces (it holds %d), %d floor triangles (it holds "
-                  "%d). The engine leaves the rest out: raise the tolerance or join thin walls.",
+                  "TOO MUCH IN ONE 5 m SQUARE of the map: %d wall pieces (it holds %d), %d floor triangles (it holds "
+                  "%d). The game leaves the rest out: raise the tolerance or join thin walls.",
                   walls, kCellWalls, floors, kCellFloors);
     return text;
 }
