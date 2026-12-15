@@ -174,6 +174,9 @@ std::optional<std::vector<std::uint8_t>> texture_bytes(const std::string& path) 
     return glb_embedded_image(*glb, std::atoi(path.c_str() + hash + 5));
 }
 
+// A page of the disc is at most 256 texels a side: a larger picture is a mod's, and without mips it glitters far away.
+bool hi_res(const SceneTexture& t) { return t.width > 256 || t.height > 256; }
+
 bool embedded(const std::string& path) { return path.rfind(".glb#") != std::string::npos; }
 
 }  // namespace
@@ -329,8 +332,8 @@ void prefetch_cell_textures(std::span<const std::string> stems) {
                 Result<SceneTexture> decoded = decode_scene_texture(
                     png, tim ? std::span<const std::uint8_t>(*tim) : std::span<const std::uint8_t>(), palette);
                 if (decoded) {
-                    decoded.value().mipmapped = mipmapped;
-                    if (mipmapped) decoded.value().levels = mip_levels(decoded.value());
+                    decoded.value().mipmapped = mipmapped || hi_res(decoded.value());
+                    if (decoded.value().mipmapped) decoded.value().levels = mip_levels(decoded.value());
                 }
                 return decoded;
             });
@@ -372,8 +375,8 @@ void prefetch_textures(std::span<const std::pair<std::string, int>> wanted) {
                 continue;
             }
             j.out = std::move(decoded.value());
-            j.out->mipmapped = j.mipmapped;
-            if (j.mipmapped) j.out->levels = mip_levels(*j.out);
+            j.out->mipmapped = j.mipmapped || hi_res(*j.out);
+            if (j.out->mipmapped) j.out->levels = mip_levels(*j.out);
         }
     };
     const std::size_t threads =
@@ -410,7 +413,8 @@ std::shared_ptr<const SceneTexture> find_texture(const std::string& path, int pa
         auto decoded = decode_scene_texture(*png, tim ? std::span<const std::uint8_t>(*tim) : std::span<const std::uint8_t>(),
                                             palette);
         if (decoded) {
-            decoded.value().mipmapped = embedded(path) || (s.mipmap_query && s.mipmap_query(path));
+            decoded.value().mipmapped =
+                embedded(path) || hi_res(decoded.value()) || (s.mipmap_query && s.mipmap_query(path));
             tex = std::make_shared<const SceneTexture>(std::move(decoded.value()));
         } else {
             log(1, "[SCENE] " + path + ": " + decoded.error());
