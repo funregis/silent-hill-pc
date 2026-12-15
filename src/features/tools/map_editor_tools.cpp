@@ -204,7 +204,20 @@ json::Value item_json(const me::Item& it) {
         v.set("openings", json::Value::from_integer(static_cast<std::int64_t>(it.openings.size())));
         v.set("enabled", json::Value::from_bool(it.enabled));
     }
-    if (it.kind == me::Kind::Camera) v.set("camera_kind", json::Value::from_string(it.detail));
+    if (it.kind == me::Kind::Camera) {
+        v.set("camera_kind", json::Value::from_string(it.detail));
+        if (it.look_at) v.set("look_at", vec(*it.look_at));
+        if (it.road) {
+            json::Value road = json::Value::empty_array();
+            for (const double n : *it.road) road.array_mut().push_back(json::Value::from_real(real(n)));
+            v.set("road_area", std::move(road));
+        }
+        // The numbers and switches of its record, by their keys in mod_cameras.json.
+        json::Value values = json::Value::empty_object();
+        for (const auto& [name, value] : it.numbers) values.set(name, json::Value::from_real(real(value)));
+        v.set("values", std::move(values));
+        if (!it.story.empty()) v.set("story", json::Value::from_string(it.story));
+    }
     return v;
 }
 
@@ -659,6 +672,136 @@ std::optional<ToolResult> t_set_triple(const json::Value& args) {
 std::optional<ToolResult> t_look_through(const json::Value& args) {
     const Result<void> looked = look_through(text(args, "key"));
     return looked ? say(state().status) : fail(looked.error());
+}
+
+std::optional<std::array<double, 4>> box_of(const json::Value& args, std::string_view key) {
+    const json::Value* v = args.find(key);
+    if (v == nullptr || !v->is_array() || v->array().size() != 4) return std::nullopt;
+    std::array<double, 4> out{};
+    for (std::size_t i = 0; i < 4; ++i) {
+        if (!v->array()[i].is_number()) return std::nullopt;
+        out[i] = v->array()[i].number();
+    }
+    return out;
+}
+
+std::optional<ToolResult> t_add_camera_zone(const json::Value& args) {
+    const std::optional<std::vector<me::Point>> corners = points_of(args, "zone");
+    if (!corners || corners->size() != 2)
+        return fail("give \"zone\": [[x, z], [x, z]] (opposite corners) and \"preset\" (street, room, rail, shot)");
+    const me::Point &a = (*corners)[0], &b = (*corners)[1];
+    const std::optional<std::array<double, 4>> zone = std::array<double, 4>{
+        std::min(a[0], b[0]), std::max(a[0], b[0]), std::min(a[1], b[1]), std::max(a[1], b[1])};
+    std::optional<CameraShot> shot;
+    if (const std::optional<me::Vec3> eye = vec3(args, "eye"))
+        shot = CameraShot{*eye, number(args, "yaw").value_or(0.0), number(args, "pitch").value_or(0.0)};
+    const double ground = number(args, "ground")
+                              .value_or(ground_height(((*zone)[0] + (*zone)[1]) * 0.5, ((*zone)[2] + (*zone)[3]) * 0.5)
+                                            .value_or(0.0));
+    const auto added = add_camera_preset(text(args, "preset").empty() ? "street" : text(args, "preset"), *zone, ground,
+                                         text(args, "name"), shot);
+    return added ? made({added.value()}) : fail(added.error());
+}
+
+std::optional<ToolResult> t_set_camera_zone(const json::Value& args) {
+    static constexpr std::string_view kNumbers[] = {"flags",       "area_size",      "road_type",  "move_y",
+                                                    "camera_move", "road_max_y",     "road_min_y", "watch_offset_y",
+                                                    "lens_flare",  "fix_angle_x",    "fix_angle_y", "follow",
+                                                    "projection"};
+    const std::string key = text(args, "key");
+    me::Document& d = *doc();
+    const me::Item* it = d.find(key);
+    if (it == nullptr || it->kind != me::Kind::Camera) return fail("give \"key\": a camera zone of the mod");
+    Result<void> done = Result<void>::ok();
+    d.begin_group("set camera zone");
+    const auto step = [&done](const Result<void>& r) {
+        if (done && !r) done = r;
+    };
+    if (const std::string kind = text(args, "kind"); !kind.empty())
+        step(d.set_camera_kind(
+            key, kind,
+            vec3(args, "position").value_or(me::Vec3{camera_position().x, camera_position().y, camera_position().z})));
+    for (const char* box : {"switch_area", "road_area"})
+        if (const auto area = box_of(args, box)) step(d.set_area(key, box, *area));
+    for (const std::string_view name : kNumbers)
+        if (const std::optional<double> v = number(args, name)) step(d.set_number(key, name, *v));
+    for (const char* triple : {"position", "look_at"})
+        if (const auto v = vec3(args, triple)) step(d.set_triple(key, triple, *v));
+    for (const char* name : {"cut", "enabled"})
+        if (const json::Value* v = args.find(name); v != nullptr) step(d.set_switch(key, name, flag(args, name, true)));
+    if (const json::Value* story = args.find("story"); story != nullptr && story->is_string())
+        step(d.set_text(key, "story", story->string()));
+    if (const json::Value* clear = args.find("clear"); clear != nullptr && clear->is_array())
+        for (const json::Value& name : clear->array())
+            if (name.is_string()) step(d.erase_field(key, name.string()));
+    d.end_group();
+    if (!done) return fail(done.error());
+    json::Value out = json::Value::empty_object();
+    out.set("record", json::Value::from_string(d.record_text(key)));
+    return answer(std::move(out));
+}
+
+std::optional<ToolResult> t_list_game_cameras(const json::Value& args) {
+    const json::Value* near = args.find("near");
+    const std::optional<me::Point> at = near != nullptr ? point_of(*near) : std::nullopt;
+    const double radius = number(args, "radius").value_or(40.0);
+    json::Value list = json::Value::empty_array();
+    for (const GameCameraRow& row : game_camera_rows()) {
+        const me::Point mid{(row.zone[0] + row.zone[1]) * 0.5, (row.zone[2] + row.zone[3]) * 0.5};
+        if (at && std::hypot(mid[0] - (*at)[0], mid[1] - (*at)[1]) > radius) continue;
+        json::Value v = json::Value::empty_object();
+        v.set("index", json::Value::from_integer(row.index));
+        json::Value zone = json::Value::empty_array();
+        for (const double n : row.zone) zone.array_mut().push_back(json::Value::from_real(real(n)));
+        v.set("switch_area", std::move(zone));
+        v.set("what", json::Value::from_string(row.words));
+        list.array_mut().push_back(std::move(v));
+    }
+    json::Value out = json::Value::empty_object();
+    out.set("cameras", std::move(list));
+    return answer(std::move(out));
+}
+
+std::optional<ToolResult> t_copy_game_camera(const json::Value& args) {
+    const std::optional<double> index = number(args, "index");
+    if (!index) return fail("give \"index\": the number of a zone of the map (list_game_cameras)");
+    const json::Value* to = args.find("to");
+    const auto added =
+        copy_game_camera(static_cast<int>(*index), to != nullptr ? point_of(*to) : std::nullopt, text(args, "name"));
+    return added ? made({added.value()}) : fail(added.error());
+}
+
+std::optional<ToolResult> t_preview_camera(const json::Value& args) {
+    if (flag(args, "end", false)) {
+        camera_preview_end();
+        return say("the view is the editor's again");
+    }
+    std::optional<me::Vec3> at = vec3(args, "at");
+    if (!at) {
+        const me::Item* it = doc()->find(text(args, "key"));
+        if (it == nullptr || it->kind != me::Kind::Camera || it->points.size() != 2)
+            return fail("give \"at\": [x, y, z] (where the character stands) or \"key\": a camera zone of the mod");
+        at = me::Vec3{(it->points[0][0] + it->points[1][0]) * 0.5, 0.0, (it->points[0][1] + it->points[1][1]) * 0.5};
+    }
+    const Result<void> started = camera_preview(*at, number(args, "facing").value_or(0.0));
+    if (!started) return fail(started.error());
+    wait_for([]() -> std::optional<ToolResult> {
+        const CameraPreviewState p = camera_preview_state();
+        if (!p.problem.empty()) return fail(p.problem);
+        if (!p.settled) return std::nullopt;
+        json::Value out = json::Value::empty_object();
+        out.set("character", vec(p.at));
+        out.set("facing", json::Value::from_real(real(p.facing)));
+        out.set("camera", json::Value::from_string(p.zone));
+        out.set("eye", vec(p.eye));
+        out.set("yaw", json::Value::from_real(real(p.yaw)));
+        out.set("pitch", json::Value::from_real(real(p.pitch)));
+        if (p.zones_unused)
+            out.set("note", json::Value::from_string("the game's control_style is not classic: in play the camera "
+                                                     "turns with the mouse and does not use camera zones"));
+        return answer(std::move(out));
+    });
+    return std::nullopt;
 }
 
 std::optional<ToolResult> t_collision_from_faces(const json::Value& args) {
@@ -1865,6 +2008,37 @@ const std::vector<Entry>& entries() {
              R"("key","field","value")", &t_set_triple, true},
             {"look_through", "Puts the view where a fixed camera of the mod stands, looking where it looks.",
              R"("key":{"type":"string"})", R"("key")", &t_look_through, true},
+            {"add_camera_zone",
+             "A camera zone of the mod over a rectangle of ground with the behaviour of a preset: street (follows "
+             "behind), room (from the corner nearest to the eye, turning to the character), rail (along the middle "
+             "line), shot (stands at eye and looks by yaw and pitch; left out: the editor's view).",
+             R"("zone":{"type":"array","items":{"type":"array","items":{"type":"number"}},"description":"[[x, z], [x, z]]: opposite corners"},"preset":{"type":"string","enum":["street","room","rail","shot"]},"name":{"type":"string"},"ground":{"type":"number","description":"y of the ground there; left out: read from the collision"},"yaw":{"type":"number"},"pitch":{"type":"number","description":"degrees, + looks down"},)" SH_VEC(
+                 "eye", "metres"),
+             R"("zone")", &t_add_camera_zone, true},
+            {"set_camera_zone",
+             "Sets keys of a camera zone's record (mod_cameras.json): the boxes, the numbers of its behaviour "
+             "(fix_angle_x and fix_angle_y are 256 a turn), kind, cut, enabled, story; clear takes keys out. "
+             "Answers the record.",
+             R"("key":{"type":"string"},"kind":{"type":"string","enum":["zone","fixed"]},"switch_area":{"type":"array","items":{"type":"number"}},"road_area":{"type":"array","items":{"type":"number"}},"flags":{"type":"integer"},"area_size":{"type":"integer"},"road_type":{"type":"integer"},"move_y":{"type":"integer"},"camera_move":{"type":"integer"},"road_max_y":{"type":"number"},"road_min_y":{"type":"number"},"watch_offset_y":{"type":"number"},"lens_flare":{"type":"integer"},"fix_angle_x":{"type":"integer"},"fix_angle_y":{"type":"integer"},"follow":{"type":"number"},"projection":{"type":"integer"},"cut":{"type":"boolean"},"enabled":{"type":"boolean"},"story":{"type":"string"},"clear":{"type":"array","items":{"type":"string"}},)" SH_VEC(
+                 "position", "metres") "," SH_VEC("look_at", "metres"),
+             R"("key")", &t_set_camera_zone, true},
+            {"list_game_cameras",
+             "The camera zones of the map itself: number, ground, behaviour, room; with near only those within "
+             "radius metres of the point.",
+             R"("near":{"type":"array","items":{"type":"number"},"description":"[x, z]"},"radius":{"type":"number"})",
+             "", &t_list_game_cameras, true},
+            {"copy_game_camera",
+             "Copies a camera zone of the map into the mod with every number of it; with to its middle goes to "
+             "that point and its heights go with the ground.",
+             R"("index":{"type":"integer"},"to":{"type":"array","items":{"type":"number"},"description":"[x, z]"},"name":{"type":"string"})",
+             R"("index")", &t_copy_game_camera, true},
+            {"preview_camera",
+             "Looks through the game's camera for a character standing at a point (or in the middle of a zone of "
+             "the mod), facing a way: answers which zone is in force and where the camera stands and looks, and "
+             "leaves the view there. end: true puts the editor's view back.",
+             R"("key":{"type":"string"},"facing":{"type":"number","description":"degrees, 0 is +z, 90 is +x"},"end":{"type":"boolean"},)" SH_VEC(
+                 "at", "metres"),
+             "", &t_preview_camera, true},
             {"collision_from_faces",
              "Makes collision of the selected faces of the mesh being edited: a floor from each level face, a "
              "wall from each upright one (what: \"floors\" or \"walls\" for one kind only; \"ramp\": one floor "

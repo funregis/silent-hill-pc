@@ -9,6 +9,7 @@
 
 #include "engine/devtools/area_instances.h"
 #include "engine/devtools/mcp_server.h"
+#include "formats/common/json.h"
 #include "framework/sh_test.h"
 
 #include <cmath>
@@ -402,6 +403,80 @@ SH_TEST(map_edit_doc_names_floors_and_walls) {
     SH_CHECK(doc.rename(floor.value(), "fresh.mod:porch"));
     SH_CHECK(doc.find("floor:fresh.mod:porch")->outline.size() == 3);
     fs::remove_all(root);
+}
+
+SH_TEST(map_edit_doc_camera_zones) {
+    Scratch scratch("cameras");
+    me::Document doc;
+    SH_CHECK(doc.open(scratch.root, "mymod", "map2_s00"));
+    const me::Item* yard = doc.find("camera:mymod:yard");
+    SH_CHECK(yard != nullptr && yard->detail == "fixed" && yard->story == "mymod:main" && !yard->road);
+
+    // A zone from a whole record: every key of it is kept, the name is taken as given while it is free.
+    const auto parsed = sh::json::parse(R"({"switch_area": [0, 8, -4, 4], "road_area": [1, 7, 0, 0], "camera_move": 2,
+        "move_y": 3, "flags": 6, "road_max_y": -2.5, "road_min_y": -2.5, "fix_angle_x": -20, "fix_angle_y": 64})");
+    SH_CHECK(parsed);
+    const auto rail = doc.add_camera_record(parsed.value(), "hall_rail");
+    SH_CHECK(rail && rail.value() == "camera:mymod:hall_rail");
+    SH_CHECK(doc.add_camera_record(parsed.value(), "hall_rail").value() == "camera:mymod:hall_rail_1");
+    SH_CHECK(!doc.add_camera_record(parsed.value(), "Hall Rail"));
+    SH_CHECK(!doc.add_camera_record(sh::json::parse(R"({"camera_move": 2})").value(), "no_box"));
+    const me::Item* it = doc.find(rail.value());
+    SH_CHECK(it != nullptr && it->detail == "zone" && it->road && near((*it->road)[1], 7) && near((*it->road)[3], 0));
+    const auto value = [&doc](const std::string& key, std::string_view name) {
+        for (const auto& [n, v] : doc.find(key)->numbers)
+            if (n == name) return v;
+        return -999.0;
+    };
+    SH_CHECK(near(value(rail.value(), "fix_angle_y"), 64) && near(value(rail.value(), "road_max_y"), -2.5));
+
+    // The boxes, the numbers (whole ones stay whole in the file), a switch, a key taken out.
+    SH_CHECK(doc.set_area(rail.value(), "road_area", {7, 1, 2, 2}));
+    SH_CHECK(near((*doc.find(rail.value())->road)[0], 1) && near((*doc.find(rail.value())->road)[2], 2));
+    SH_CHECK(!doc.set_area(rail.value(), "area", {0, 1, 0, 1}) && !doc.set_area("floor:mymod:hall", "road_area", {}));
+    SH_CHECK(doc.set_number(rail.value(), "area_size", 1) && doc.set_number(rail.value(), "fix_angle_x", -30));
+    SH_CHECK(contains(doc.record_text(rail.value()), "\"area_size\": 1") &&
+             contains(doc.record_text(rail.value()), "\"fix_angle_x\": -30"));
+    SH_CHECK(doc.set_switch(rail.value(), "enabled", false) && near(value(rail.value(), "enabled"), 0));
+    SH_CHECK(!doc.set_switch(rail.value(), "flags", true));
+    SH_CHECK(doc.erase_field(rail.value(), "enabled") && near(value(rail.value(), "enabled"), -999));
+    SH_CHECK(!doc.erase_field(rail.value(), "switch_area") && !doc.erase_field(rail.value(), "id"));
+    SH_CHECK(doc.set_text(rail.value(), "story", "mymod:main") && doc.find(rail.value())->story == "mymod:main");
+    SH_CHECK(doc.set_text(rail.value(), "story", "") && !contains(doc.record_text(rail.value()), "story"));
+    SH_CHECK(!doc.set_text(rail.value(), "id", "mymod:x"));
+
+    // Another kind takes the keys the game would refuse in it out of the record; a cut becomes the two flags.
+    SH_CHECK(doc.set_camera_kind(rail.value(), "fixed", {3, -2, 1}));
+    it = doc.find(rail.value());
+    SH_CHECK(it->detail == "fixed" && it->has_place && near(it->position[1], -2) && !it->road);
+    SH_CHECK(near(value(rail.value(), "camera_move"), -999) && near(value(rail.value(), "flags"), 6));
+    SH_CHECK(doc.set_switch(rail.value(), "cut", true) && doc.set_number(rail.value(), "flags", 0));
+    SH_CHECK(doc.set_camera_kind(rail.value(), "zone", {}));
+    it = doc.find(rail.value());
+    SH_CHECK(it->detail == "zone" && !it->has_place && near(value(rail.value(), "flags"), 6));
+    SH_CHECK(near(value(rail.value(), "cut"), -999));
+    SH_CHECK(!doc.set_camera_kind(rail.value(), "off", {}) && !doc.set_camera_kind(rail.value(), "rail", {}));
+
+    // Renamed; mirrored, its shot turns with it.
+    const auto renamed = doc.rename(rail.value(), "mymod:corridor");
+    SH_CHECK(renamed && renamed.value() == "camera:mymod:corridor" && doc.find(rail.value()) == nullptr);
+    SH_CHECK(!doc.rename(renamed.value(), "mymod:yard"));
+    SH_CHECK(doc.set_number(renamed.value(), "fix_angle_y", 64));
+    SH_CHECK(doc.set_area(renamed.value(), "road_area", {1, 7, 2, 2}));
+    SH_CHECK(doc.mirror(renamed.value(), 0, 0.0));
+    it = doc.find(renamed.value());
+    SH_CHECK(near(value(renamed.value(), "fix_angle_y"), -64));
+    SH_CHECK(near(it->points[0][0], -8) && near((*it->road)[0], -7));
+    SH_CHECK(doc.mirror(renamed.value(), 2, 0.0) && near(value(renamed.value(), "fix_angle_y"), -64));
+    SH_CHECK(doc.set_number(renamed.value(), "fix_angle_y", 0) && doc.mirror(renamed.value(), 2, 0.0));
+    SH_CHECK(near(value(renamed.value(), "fix_angle_y"), -128));
+
+    // What is saved is a file the game reads; the undo list takes the lot back.
+    SH_CHECK(contains(doc.file_text(2), "\"mymod:corridor\"") && doc.file_text(6).empty());
+    SH_CHECK(doc.save());
+    SH_CHECK(contains(read(scratch.root / "maps/map2_s00/mod_cameras.json"), "\"road_area\""));
+    while (doc.can_undo()) doc.undo();
+    SH_CHECK(doc.find(renamed.value()) == nullptr && doc.find("camera:mymod:yard") != nullptr);
 }
 
 SH_TEST(map_edit_points_as_a_mod_writes_them) {

@@ -264,6 +264,9 @@ public:
     bool enable_mod_camera(std::string_view id, bool on);
     // Only a script's own zone goes; one of the data is switched off instead.
     bool remove_mod_camera(std::string_view id);
+    // The map editor shows its unsaved camera zones: the entries whose id starts with `own` become `cameras` until
+    // the next load. An entry keeps its place in the list in force; one that is gone leaves its place empty.
+    void tool_set_mod_cameras(std::string_view own, const std::vector<sh::convert::mapdata::ModCamera>& cameras);
 
     // The blood pools the data lays on the map's ground (maps/<map>/blood_pools.json).
     const std::vector<sh::convert::mapdata::GroundPool>& blood_pools() const { return blood_pools_; }

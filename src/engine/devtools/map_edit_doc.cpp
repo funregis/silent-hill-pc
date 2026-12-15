@@ -472,6 +472,13 @@ const std::vector<Item>& Document::items() const {
                     it.has_place = r.find("position") != nullptr;
                     it.position = it.has_place ? triple_of(r.find("position")) : Vec3{mid[0], 0.0, mid[1]};
                     if (const Value* look = r.find("look_at")) it.look_at = triple_of(look);
+                    it.story = member_string(r, "story");
+                    if (const Value* road = r.find("road_area"); road != nullptr && road->is_array())
+                        it.road = {number_at(road, 0), number_at(road, 1), number_at(road, 2), number_at(road, 3)};
+                    for (const auto& [name, value] : r.members()) {
+                        if (value.is_number()) it.numbers.emplace_back(name, value.number());
+                        if (value.is_bool()) it.numbers.emplace_back(name, value.boolean() ? 1.0 : 0.0);
+                    }
                     break;
                 case Kind::Room:
                     it.number = static_cast<int>(member_number(r, "room"));
@@ -553,6 +560,11 @@ Value* Document::record(std::string_view key, Ref* ref) {
         }
     }
     return nullptr;
+}
+
+std::string Document::file_text(int index) const {
+    if (index < 0 || index >= kFiles || !files_[static_cast<std::size_t>(index)].root) return {};
+    return write_pretty(*files_[static_cast<std::size_t>(index)].root);
 }
 
 std::string Document::record_text(std::string_view key) const {
@@ -931,6 +943,114 @@ Result<std::string> Document::add_camera(const Point& a, const Point& b, bool fi
     return Result<std::string>::ok("camera:" + id);
 }
 
+Result<std::string> Document::add_camera_record(const json::Value& record, const std::string& name) {
+    if (!is_open()) return Result<std::string>::fail("no document is open");
+    if (!record.is_object()) return Result<std::string>::fail("a camera zone is a record");
+    const Value* area = record.find("switch_area");
+    if (record.find("replaces") == nullptr && (area == nullptr || !area->is_array() || area->array().size() != 4))
+        return Result<std::string>::fail("a camera zone needs \"switch_area\": [min x, max x, min z, max z]");
+    if (!ids::valid_id(mod_id_ + ":" + (name.empty() ? "camera_zone" : name)))
+        return Result<std::string>::fail("a name is small Latin letters, digits and _");
+    // A name that is given is the zone's name as it stands, while it is free.
+    std::string id = mod_id_ + ":" + name;
+    if (name.empty() || find("camera:" + id) != nullptr || !name_is_free(id))
+        id = free_id(Kind::Camera, mod_id_ + ":" + (name.empty() ? "camera_zone" : name));
+    const bool own_step = !open_step_;
+    if (own_step) begin("add " + id);
+    touch(2);
+    Value r = Value::empty_object();
+    r.set("id", Value::from_string(id));
+    if (record.find("kind") == nullptr) r.set("kind", Value::from_string("zone"));
+    for (const auto& [key, value] : record.members())
+        if (key != "id") r.set(key, value);
+    list(2).push_back(std::move(r));
+    files_[2].dirty = true;
+    changed();
+    if (own_step) commit();
+    return Result<std::string>::ok("camera:" + id);
+}
+
+Result<void> Document::set_area(std::string_view key, std::string_view field, const std::array<double, 4>& box) {
+    if (field != "road_area" && field != "switch_area") return Result<void>::fail("no such box of a camera zone");
+    return edit(key, "set box", [field, &box](Value& r, Kind k) {
+        if (k != Kind::Camera) return Result<void>::fail("not a camera zone");
+        Value list = Value::empty_array();
+        const double v[4] = {std::min(box[0], box[1]), std::max(box[0], box[1]), std::min(box[2], box[3]),
+                             std::max(box[2], box[3])};
+        for (const double c : v) list.array_mut().push_back(num(c));
+        r.set(field, std::move(list));
+        return Result<void>::ok();
+    });
+}
+
+Result<void> Document::set_camera_kind(std::string_view key, const std::string& kind, const Vec3& position) {
+    if (kind != "zone" && kind != "fixed" && kind != "off")
+        return Result<void>::fail("a camera zone's kind is zone, fixed or off");
+    return edit(key, "set kind", [&kind, &position](Value& r, Kind k) {
+        if (k != Kind::Camera) return Result<void>::fail("not a camera zone");
+        // The reader refuses a key the kind does not take, and with it the whole file.
+        static constexpr std::string_view kOfZone[] = {"road_area",     "road_area_q4", "move_y",
+                                                       "camera_move",   "road_max_y",   "road_max_y_q4",
+                                                       "road_min_y",    "road_min_y_q4", "fix_angle_x",
+                                                       "fix_angle_y"};
+        static constexpr std::string_view kOfFixed[] = {"position", "look_at", "follow", "projection", "cut"};
+        if (kind != "zone")
+            for (const std::string_view gone : kOfZone) r.erase(gone);
+        if (kind != "fixed") {
+            const Value* cut = r.find("cut");
+            if (kind == "zone" && cut != nullptr && cut->is_bool() && cut->boolean()) {
+                const Value* flags = r.find("flags");
+                const std::int64_t was = flags != nullptr && flags->is_number() ? flags->integer() : 0;
+                r.set("flags", Value::from_integer(was | 6));
+            }
+            for (const std::string_view gone : kOfFixed) r.erase(gone);
+        }
+        if (kind == "off") {
+            if (r.find("replaces") == nullptr)
+                return Result<void>::fail("only a zone that replaces one of the map's can be \"off\"");
+            static constexpr std::string_view kOfBoth[] = {"switch_area", "flags",          "area_size",
+                                                           "road_type",   "watch_offset_y", "lens_flare"};
+            for (const std::string_view gone : kOfBoth) r.erase(gone);
+        }
+        r.set("kind", Value::from_string(kind));
+        if (kind == "fixed" && r.find("position") == nullptr) r.set("position", triple(position));
+        return Result<void>::ok();
+    });
+}
+
+Result<void> Document::set_text(std::string_view key, std::string_view field, const std::string& text) {
+    static constexpr std::string_view kOpen[] = {"story", "description"};
+    if (std::find(std::begin(kOpen), std::end(kOpen), field) == std::end(kOpen))
+        return Result<void>::fail("\"" + std::string(field) + "\" is not a text of the record set here");
+    return edit(key, "set", [field, &text](Value& r, Kind) {
+        if (text.empty()) {
+            r.erase(field);
+        } else {
+            r.set(field, Value::from_string(text));
+        }
+        return Result<void>::ok();
+    });
+}
+
+Result<void> Document::set_switch(std::string_view key, std::string_view field, bool on) {
+    return edit(key, "switch", [field, on](Value& r, Kind) {
+        if (const Value* was = r.find(field); was != nullptr && !was->is_bool())
+            return Result<void>::fail("that key does not hold a switch");
+        r.set(field, Value::from_bool(on));
+        return Result<void>::ok();
+    });
+}
+
+Result<void> Document::erase_field(std::string_view key, std::string_view field) {
+    static constexpr std::string_view kLocked[] = {"name", "id", "kind", "switch_area", "model"};
+    if (std::find(std::begin(kLocked), std::end(kLocked), field) != std::end(kLocked))
+        return Result<void>::fail("\"" + std::string(field) + "\" stays in the record");
+    return edit(key, "clear", [field](Value& r, Kind) {
+        r.erase(field);
+        return Result<void>::ok();
+    });
+}
+
 Result<std::string> Document::add_room(const Point& a, const Point& b, int number, const std::string& name) {
     if (!is_open()) return Result<std::string>::fail("no document is open");
     if (number < 1 || number > 255) return Result<std::string>::fail("a room number is 1..255");
@@ -986,8 +1106,10 @@ Result<std::string> Document::add_weather(const Point& a, const Point& b, const 
 Result<std::string> Document::rename(std::string_view key, const std::string& name) {
     const Item* it = find(key);
     if (it == nullptr) return Result<std::string>::fail(no_such(key).error());
-    if (it->kind != Kind::Room && it->kind != Kind::Weather && it->kind != Kind::Floor && it->kind != Kind::Wall)
-        return Result<std::string>::fail("only a room area, a weather zone, a floor or a wall is renamed here");
+    if (it->kind != Kind::Room && it->kind != Kind::Weather && it->kind != Kind::Floor && it->kind != Kind::Wall &&
+        it->kind != Kind::Camera)
+        return Result<std::string>::fail(
+            "only a room area, a weather zone, a camera zone, a floor or a wall is renamed here");
     if (it->id == name) return Result<std::string>::ok(std::string(key));
     if (const Result<void> free = name_is_free(name, key); !free) return Result<std::string>::fail(free.error());
     const Kind kind = it->kind;
@@ -1355,6 +1477,12 @@ Result<void> Document::mirror(std::string_view key, int axis, double pivot, bool
                     for (const double n : v) moved.array_mut().push_back(num(n));
                     r.set("road_area", std::move(moved));
                 }
+                // The way a fixed-angle zone's shot looks (1/256 turns, 0 along +z) is mirrored with it.
+                if (const Value* yaw = r.find("fix_angle_y"); k != 1 && yaw != nullptr && yaw->is_number()) {
+                    const auto turn = static_cast<int>(yaw->number());
+                    const int mirrored = k == 0 ? -turn : 128 - turn;
+                    r.set("fix_angle_y", Value::from_integer(static_cast<std::int8_t>(mirrored & 0xFF)));
+                }
                 break;
             case Kind::Event:
                 if (k == 0 && r.find("x") != nullptr) flip_number("x", 0.0);
@@ -1486,7 +1614,9 @@ Result<void> Document::remove_point(std::string_view key, int index) {
 }
 
 Result<void> Document::set_number(std::string_view key, std::string_view field, double value) {
-    static constexpr std::string_view kWhole[] = {"room", "ground", "kind", "flags", "road_type", "projection"};
+    static constexpr std::string_view kWhole[] = {"room",        "ground",      "kind",        "flags",
+                                                  "road_type",   "projection",  "area_size",   "move_y",
+                                                  "camera_move", "fix_angle_x", "fix_angle_y", "lens_flare"};
     static constexpr std::string_view kLocked[] = {"name", "id", "model", "version", "format"};
     if (std::find(std::begin(kLocked), std::end(kLocked), field) != std::end(kLocked))
         return Result<void>::fail("\"" + std::string(field) + "\" is not a number of the record");

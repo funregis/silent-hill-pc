@@ -1,5 +1,7 @@
 #include "engine/maps/map_runtime.h"
 
+#include <algorithm>
+
 #include "engine/log/sh_log.h"
 #include "engine/maps/weather_control.h"
 #include "formats/common/json.h"
@@ -584,6 +586,37 @@ bool MapRuntime::remove_mod_camera(std::string_view id) {
         }
     }
     return false;
+}
+
+void MapRuntime::tool_set_mod_cameras(std::string_view own,
+                                      const std::vector<sh::convert::mapdata::ModCamera>& cameras) {
+    for (ModCameraInfo& c : mod_cameras_) {
+        if (c.id.starts_with(own)) {
+            c.removed = true;
+        }
+    }
+    for (const sh::convert::mapdata::ModCamera& camera : cameras) {
+        if (camera.replaces >= static_cast<int>(camera_zones_.size())) {
+            continue;
+        }
+        ModCameraInfo info;
+        info.id = camera.id;
+        info.kind = camera.kind;
+        info.replaces = camera.replaces;
+        info.enabled = camera.enabled;
+        info.when = camera.when;
+        info.road = mod_camera_road(
+            camera, camera.replaces >= 0 ? &camera_zones_[static_cast<std::size_t>(camera.replaces)] : nullptr);
+        const auto old = std::find_if(mod_cameras_.begin(), mod_cameras_.end(),
+                                      [&camera](const ModCameraInfo& c) { return c.id == camera.id; });
+        if (old != mod_cameras_.end()) {
+            info.index = old->index;
+            *old = std::move(info);
+        } else {
+            info.index = static_cast<int>(camera_zones_.size() + mod_cameras_.size());
+            mod_cameras_.push_back(std::move(info));
+        }
+    }
 }
 
 const ModEventInfo* MapRuntime::mod_event_at_slot(int slot) const {

@@ -178,6 +178,7 @@ struct Ui {
     bool was_active = false;
     int play_in = 0;  // frames until the editor lets the game run ("Play from here")
     std::optional<me::Vec3> play_at;
+    std::optional<double> play_facing;  // degrees; nothing: the way the editor's camera looks
     bool play_after_reload = false;
     std::optional<std::array<double, 5>> camera_after_reload;  // x y z yaw pitch
     short projection_before = 0;
@@ -676,7 +677,11 @@ double ray_item(const me::Item& it, const me::Vec3& o, const me::Vec3& d) {
             if (const double rim = sphere(it.position, 1.3); rim > 0.0) return rim + 1.3;
             return -1.0;
         case me::Kind::Camera:
-            return it.has_place ? sphere(it.position, 0.4) : -1.0;
+            if (it.has_place) return sphere(it.position, 0.4);
+            // A zone whose camera has a box of its own is taken by the middle of that box.
+            return it.road ? sphere({((*it.road)[0] + (*it.road)[1]) * 0.5, 0.0, ((*it.road)[2] + (*it.road)[3]) * 0.5},
+                                    0.4)
+                           : -1.0;
         case me::Kind::Event:
             return it.has_place ? sphere(it.position, 0.5) : -1.0;
         case me::Kind::Room:
@@ -948,25 +953,7 @@ void draw_item(Draw3D& d, const me::Item& it, bool selected) {
             break;
         case me::Kind::Camera:
             if (!layers.cameras && !selected) break;
-            if (it.points.size() == 2) {
-                fill_rectangle(it.points[0], it.points[1], 0.0);
-                rectangle(d, it.points[0], it.points[1], 0.0, selected ? chosen : faded(kCameraColor), width);
-            }
-            if (it.has_place) {
-                const Color color = selected ? chosen : faded(kCameraColor);
-                d.cross(v3(it.position), 0.35, color, width);
-                if (it.look_at) {
-                    // The camera's look: a line to the point it keeps in the picture, with an arrow head.
-                    const me::Vec3 way = sub(*it.look_at, it.position);
-                    const double far = std::max(length(way), 1e-6);
-                    const me::Vec3 unit = mul(way, 1.0 / far);
-                    const me::Vec3 side = cross(unit, {0, 1, 0});
-                    const me::Vec3 neck = add(it.position, mul(unit, std::max(far - 0.5, far * 0.5)));
-                    d.line(v3(it.position), v3(*it.look_at), color, selected ? 2.0f : 1.0f);
-                    d.line(v3(*it.look_at), v3(add(neck, mul(side, 0.2))), color, 1.5f);
-                    d.line(v3(*it.look_at), v3(sub(neck, mul(side, 0.2))), color, 1.5f);
-                }
-            }
+            draw_camera_item(d, it, selected);
             break;
         case me::Kind::Room:
             if (!layers.rooms && !selected) break;
@@ -1898,6 +1885,7 @@ void draw_overlay(Draw3D& d) {
     bool taken = mesh_overlay(d);
     taken = floor_overlay(d) || taken;
     weather_overlay(d);
+    taken = camera_overlay(d) || taken;
     taken = colgen_overlay(d) || taken;
     // The marks of the map and of the scripts show faintly through what hides them.
     set_depth_mode(s.layers.through_walls ? 0 : 2);
@@ -1919,6 +1907,7 @@ bool on_pick(const Pick& pick) {
     if (s_handle_took_click || io.KeyAlt) return true;
     if (match_edge_waiting()) return match_edge_pick();
     if (weather_pick(pick)) return true;
+    if (camera_pick(pick)) return true;
     if (floor_pick(pick)) return true;
     if (mesh_pick(pick)) return true;
     if (s.placing) {
@@ -2240,6 +2229,7 @@ void draw_main_panel() {
             ImGui::SetTooltip(
                 "the glow of a tree or a bush under the flashlight; its kind is a number in the Scene panel");
     }
+    if (section("Camera zones")) camera_panel_rows();
     if (section("Add at the point")) {
         ImGui::BeginDisabled(!pick.hit);
         const auto added_thing = [&s](const Result<std::string>& added) {
@@ -2247,11 +2237,6 @@ void draw_main_panel() {
             s.status = added ? "added " + added.value() : added.error();
         };
         const me::Point at{pick.point.x, pick.point.z};
-        if (ImGui::Button("camera zone"))
-            added_thing(doc()->add_camera({at[0] - 4, at[1] - 4}, {at[0] + 4, at[1] + 4}, false, {}, {}));
-        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-            ImGui::SetTooltip("a follow camera zone of the mod, 8 m square: drag its corners");
-        ImGui::SameLine();
         if (ImGui::Button("fixed camera")) {
             const me::Vec3 eye = a3(camera_position());
             added_thing(doc()->add_camera({at[0] - 3, at[1] - 3}, {at[0] + 3, at[1] + 3}, true, eye, a3(pick.point)));
@@ -2433,39 +2418,7 @@ void draw_properties() {
         } else if (it.kind == me::Kind::Room || it.kind == me::Kind::Weather) {
             area_rows(it);
         } else if (it.kind == me::Kind::Camera) {
-            ImGui::Text("a %s camera zone", it.detail.c_str());
-            if (it.has_place) {
-                const auto triple_row = [&](const char* label, const char* field, me::Vec3 v) {
-                    if (ImGui::DragScalarN(label, ImGuiDataType_Double, v.data(), 3, static_cast<float>(s.step * 0.2),
-                                           nullptr, nullptr, "%.3f")) {
-                        d.begin("set", gesture());
-                        (void)d.set_triple(it.key, field, v);
-                        d.commit();
-                    }
-                };
-                triple_row("stands at", "position", it.position);
-                if (it.look_at) triple_row("looks at", "look_at", *it.look_at);
-                if (ImGui::Button("look through it")) (void)look_through(it.key);
-                if (ImGui::IsItemHovered())
-                    ImGui::SetTooltip(
-                        "Puts the view where the camera stands, looking where it looks.\n"
-                        "The game's lens is the view button \"free\".");
-                ImGui::SameLine();
-                if (ImGui::Button("stand it at the view")) {
-                    const me::Vec3 eye = a3(camera_position());
-                    double yaw = 0, pitch = 0;
-                    camera_angles(&yaw, &pitch);
-                    const me::Vec3 ahead = view_forward(yaw, pitch);
-                    d.begin("camera from the view");
-                    (void)d.set_triple(it.key, "position", eye);
-                    (void)d.set_triple(it.key, "look_at", add(eye, mul(ahead, 6.0)));
-                    d.commit();
-                }
-                if (ImGui::IsItemHovered())
-                    ImGui::SetTooltip(
-                        "Fly to the picture you want, then press: the camera stands where the view is\n"
-                        "and keeps the point 6 m ahead in the picture.");
-            }
+            camera_rows(it);
         } else if (it.kind == me::Kind::Hidden) {
             ImGui::TextWrapped(
                 "%s of the game's cells is not drawn (after a save). Delete this entry to show it again.",
@@ -2475,7 +2428,7 @@ void draw_properties() {
                                it.has_place ? "" : ": it stands at a point of the map and is not moved here");
             if (!it.has_place) ImGui::Text("map point %d", it.number);
         }
-        for (std::size_t i = 0; i < it.points.size() && it.outline.empty(); ++i) {
+        for (std::size_t i = 0; i < it.points.size() && it.outline.empty() && it.kind != me::Kind::Camera; ++i) {
             ImGui::PushID(static_cast<int>(i));
             double p[2] = {it.points[i][0], it.points[i][1]};
             ImGui::SetNextItemWidth(170 * ui_scale());
@@ -2963,6 +2916,8 @@ void frame_update() {
         hide_map_copies(s.on);
         push_solids();
         push_weather_zones();
+        push_cameras();
+        camera_update();
         apply_lens();
     } else if (s_ui.projection_before != 0) {
         apply_lens();
@@ -3459,8 +3414,11 @@ void set_view(const std::string& name) {
     if (name == "side") look_from(target, 90.0, 0.0, distance);
 }
 
-void play_from(const me::Vec3& point) {
+void play_from(const me::Vec3& from) {
     State& s = state();
+    // While the look through a camera is on, the play starts with its character: the game shows that picture.
+    me::Vec3 point = from;
+    if (double facing = 0.0; camera_preview_place(&point, &facing)) s_ui.play_facing = facing;
     bool any_dirty = false;
     for (const auto& [map, document] : s.docs) any_dirty = any_dirty || document.dirty();
     any_dirty = any_dirty || meshes_dirty();
@@ -3476,7 +3434,8 @@ void play_from(const me::Vec3& point) {
     // He looks the way the editor's camera looked: the play starts with the same thing in front of him.
     double yaw = 0, pitch = 0;
     camera_angles(&yaw, &pitch);
-    teleport_player(point[0], point[2], yaw);
+    teleport_player(point[0], point[2], s_ui.play_facing.value_or(yaw));
+    s_ui.play_facing.reset();
     hold_events_in_play(s.play_holds_events);
     s_ui.play_in = 45;
     char at[96];

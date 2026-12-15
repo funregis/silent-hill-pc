@@ -579,7 +579,8 @@ Result<std::string> collision_from_faces(int what = 0);
 
 // map_editor_ground.cpp: the document's floors, walls and foliage in the running map as they are edited; ramps.
 void push_solids();
-// The document's collision the game cannot take (a cell's limits), said for the author; empty when all of it plays.
+// What the game holds differently from the document's collision (a height or a slope beyond a cell's numbers);
+// empty when all of it plays as drawn.
 std::string collision_left_out();
 // "N floor(s), M wall(s) of the mod": the document's collision in numbers.
 std::string collision_counts();
@@ -678,6 +679,57 @@ void draw_weather_item(Draw3D& d, const me::Item& it, bool selected);
 void area_rows(const me::Item& it);
 // The game's weather zones are the document's while the editor is on.
 void push_weather_zones();
+
+// --- the camera zones of a mod (map_editor_camera.cpp) ---
+
+// Where a camera stands and looks: metres, degrees; pitch + looks down, as the editor's view.
+struct CameraShot {
+    me::Vec3 eye{};
+    double yaw = 0.0, pitch = 0.0;
+};
+// A zone of the mod over the rectangle (min x, max x, min z, max z) with the behaviour of a preset: "street" (follows
+// behind), "room" (from the corner nearest to the shot's eye, turning to the character), "rail" (along the middle
+// line), "shot" (stands and looks as `shot`). `ground`: the height of the ground there; `shot`: nothing is the
+// editor's view; `name`: empty takes the next free one. The new key.
+Result<std::string> add_camera_preset(const std::string& preset, const std::array<double, 4>& zone, double ground,
+                                      const std::string& name, const std::optional<CameraShot>& shot);
+// The camera zones of the map itself, in their order.
+struct GameCameraRow {
+    int index = 0;
+    std::array<double, 4> zone{};  // min x, max x, min z, max z
+    std::string words;
+};
+std::vector<GameCameraRow> game_camera_rows();
+// A zone of the mod with every number of the map's zone `index`; `to`: its middle goes there (x, z) and its heights
+// go with the ground. The new key.
+Result<std::string> copy_game_camera(int index, const std::optional<me::Point>& to, const std::string& name);
+// The next two clicks on the map are the corners of a new zone; a window then asks its name and its preset.
+void arm_camera_zone();
+bool camera_pick(const Pick& pick);
+// The window, the corners clicked so far and the handles of the selected zone; true: a handle took the click.
+bool camera_overlay(Draw3D& d);
+void draw_camera_item(Draw3D& d, const me::Item& it, bool selected);
+void camera_rows(const me::Item& it);
+void camera_panel_rows();
+// The document's zones to the game, when the document has changed.
+void push_cameras();
+// The look through the game's camera for a character standing at `at` and facing `facing` degrees: the player is put
+// there, the game runs until its camera rests and the view goes where that camera is. camera_update() runs it, once
+// a frame.
+Result<void> camera_preview(const me::Vec3& at, double facing);
+void camera_update();
+// Back to the view the editor had.
+void camera_preview_end();
+// A play starting while the look is on starts with its character: true and the place when it was on (it ends).
+bool camera_preview_place(me::Vec3* at, double* facing);
+struct CameraPreviewState {
+    bool on = false, settled = false;
+    bool zones_unused = false;  // the game's camera style is not the classic one: it does not run on zones
+    me::Vec3 at{}, eye{};
+    double facing = 0.0, yaw = 0.0, pitch = 0.0;
+    std::string zone, problem;
+};
+CameraPreviewState camera_preview_state();
 // The place a click of a drawing tool means: the mesh point or the clicked corner near the pointer, else the surface.
 std::optional<me::Vec3> tool_click_point(const Pick& pick);
 // Of the selection, the keys of the document's things (not the game's pieces or the marks).

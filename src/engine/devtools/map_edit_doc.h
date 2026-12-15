@@ -20,6 +20,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "formats/common/json.h"
@@ -76,6 +77,11 @@ struct Item {
     // Camera: it has a "position" of its own. Event: it has "x" and "z" of its own (else `number` is its map point).
     bool has_place = false;
     std::optional<Vec3> look_at;
+    // Camera: the box its camera travels in (min x, max x, min z, max z) when the record gives one, and the numbers
+    // and switches of its behaviour the record gives, by their keys in the file ("camera_move", "road_max_y", "cut").
+    std::optional<std::array<double, 4>> road;
+    std::vector<std::pair<std::string, double>> numbers;
+    std::string story;  // Camera: the story it is on in ("story"); empty: every story
     // Weather: the lines of its openings (x, z, x, z), its heights (top, bottom; nothing: every height), whether
     // the file lists it as on, and the flags it follows. `detail` is its kind.
     std::vector<std::array<double, 4>> openings;
@@ -109,6 +115,8 @@ public:
     // The records of world_objects.json that only patch an object of the game (no place of their own): kept as they
     // are, listed so the author sees them.
     std::vector<std::string> patches() const;
+    // File `index` as it would be written now; empty when the mod has no such file.
+    std::string file_text(int index) const;
     // The record of a thing as JSON text.
     std::string record_text(std::string_view key) const;
 
@@ -134,12 +142,24 @@ public:
     // in the picture.
     Result<std::string> add_camera(const Point& a, const Point& b, bool fixed, const Vec3& position,
                                    const Vec3& look_at);
+    // A camera zone from a whole record (a preset, a copy of one of the game's zones): its keys as mod_cameras.json
+    // has them, without "id"; `name` starts its id ("<mod>:<name>_<n>").
+    Result<std::string> add_camera_record(const json::Value& record, const std::string& name);
+    // A box of a camera zone by its key ("road_area", "switch_area"): min x, max x, min z, max z.
+    Result<void> set_area(std::string_view key, std::string_view field, const std::array<double, 4>& box);
+    // A camera zone's kind ("zone", "fixed", "off"); a zone made fixed gets `position` when it had none.
+    Result<void> set_camera_kind(std::string_view key, const std::string& kind, const Vec3& position);
+    // A switch of the record ("cut", "enabled"), and a key taken out of it (the engine's default is back).
+    Result<void> set_switch(std::string_view key, std::string_view field, bool on);
+    Result<void> erase_field(std::string_view key, std::string_view field);
+    // A text of the record ("story", "description"); empty takes the key out.
+    Result<void> set_text(std::string_view key, std::string_view field, const std::string& text);
     // `name`: the area's name, or empty for the next free "room_<n>".
     Result<std::string> add_room(const Point& a, const Point& b, int number, const std::string& name = {});
     // A weather zone over a rectangle; `kind` is "none", "snow", "rain" or "weather".
     Result<std::string> add_weather(const Point& a, const Point& b, const std::string& id, const std::string& kind);
-    // Another name for a room area, a weather zone, a floor or a wall (its key changes with it; the new key is
-    // returned).
+    // Another name for a room area, a weather zone, a camera zone, a floor or a wall (its key changes with it; the
+    // new key is returned).
     Result<std::string> rename(std::string_view key, const std::string& name);
     // A weather zone's kind, its heights (nothing: every height), whether its file lists it as on, the flags it
     // follows ("enabled_when", "disabled_when": names joined by spaces, empty for none) and its openings.

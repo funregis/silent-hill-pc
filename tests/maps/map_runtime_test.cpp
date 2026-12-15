@@ -399,6 +399,25 @@ SH_TEST(map_runtime_mod_cameras_follow_the_story_and_the_flags) {
     bad.replaces = 7;
     SH_CHECK(!rt.add_mod_camera(bad, false));
 
+    // The map editor's unsaved zones: those of its mod become the given ones, each at the place its id had.
+    md::ModCamera moved = fixed;
+    moved.record.switchArea[1] = 96;
+    md::ModCamera fresh = held;
+    fresh.id = "mod:new";
+    const std::size_t before = rt.mod_cameras().size();
+    rt.tool_set_mod_cameras("mod:", {moved, fresh});
+    SH_CHECK(rt.mod_cameras().size() == before + 1 && rt.mod_cameras()[0].index == 3);
+    SH_CHECK(!rt.mod_cameras()[0].removed && rt.mod_cameras()[1].removed && rt.mod_cameras()[2].removed);
+    SH_CHECK(rt.mod_cameras().back().id == "mod:new" && rt.mod_cameras().back().index == 3 + static_cast<int>(before));
+    SH_CHECK(rt.enable_mod_camera("mod:yard", true));
+    rt.camera_zones_in_force(zones);
+    SH_CHECK(zones.size() == 3 + before + 1 && !off(zones[3]) && zones[3].switch_area.max_x == 96);
+    SH_CHECK(!off(zones.back()) && off(zones[6]));
+    // The map's zone the mod replaced is the map's again once the document has no such entry.
+    SH_CHECK(!off(zones[1]) && zones[1].road_max_y == 11 && !off(zones[2]));
+    rt.tool_set_mod_cameras("other:", {});
+    SH_CHECK(!rt.mod_cameras()[0].removed);
+
     // Without mod zones the list is the map's own.
     rt.begin("map5_s00");
     data.mod_cameras.clear();
