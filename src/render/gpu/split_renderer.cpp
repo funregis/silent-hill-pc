@@ -396,11 +396,12 @@ void SplitRenderer::trace_frame(rhi::CommandList& cmd, const scene::View& view) 
         }
         rt_ = std::move(r.value());
         rt_scene_ = std::make_unique<rhi::RayScene>();
+        rt_history_ = std::make_unique<scene::RayHistory>();
         SH_LOG("[RT] ray tracing on: acceleration structures of the scene per frame");
     }
     if (!rt_ || !scene_) return;
     close_pass(cmd);
-    scene_->ray_scene(frame, rt_scene_.get(), &rt_history_);
+    scene_->ray_scene(frame, rt_scene_.get(), rt_history_.get());
     if (auto r = rt_->build(*rt_scene_); !r) {
         static int s_logs = 0;
         if (s_logs++ < 4) SH_WARN("[RT] build: %s", r.error().c_str());
