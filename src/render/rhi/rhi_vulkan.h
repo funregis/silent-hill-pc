@@ -5,7 +5,7 @@
 // queue, swapchain and memory (volk loads the API at run time, Vulkan Memory Allocator places the memory). It takes
 // the same SPIR-V as the SDL3 GPU backend, in SDL3's resource layout, so the shaders are built once for both.
 // Standard Vulkan only: core 1.1, with dynamic rendering and synchronization2 when the device has them, and KHR/EXT
-// extensions, nothing of one vendor.
+// extensions, nothing of one vendor; DLSS alone is NVIDIA's, when the player has its libraries (vk_dlss.h).
 #pragma once
 
 #include "render/rhi/rhi.h"

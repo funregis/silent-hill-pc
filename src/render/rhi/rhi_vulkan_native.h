@@ -86,6 +86,13 @@ void vulkanRayTracingChain(VkPhysicalDevice physical, std::uint32_t apiVersion,
 namespace sh::rhi::vkn {
 
 class Rendering;
+}  // namespace sh::rhi::vkn
+
+namespace sh::rhi {
+class Dlss;
+}
+
+namespace sh::rhi::vkn {
 
 struct Context {
     VkPhysicalDevice physical = VK_NULL_HANDLE;
@@ -97,6 +104,7 @@ struct Context {
     // Passes, barriers and pipelines' attachment formats: dynamic rendering and synchronization2, or the Vulkan 1.0
     // objects and calls where the device lacks them.
     Rendering* rendering = nullptr;
+    Dlss* dlss = nullptr;  // vk_dlss.h; never null for a real device, though it may not be ready
 };
 
 struct Image {

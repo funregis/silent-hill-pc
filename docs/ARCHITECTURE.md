@@ -21,7 +21,7 @@ i18n/  input/  audio/  media/fmv/  render/  platform/      subsystems behind int
 engine/     engine core and game hosts (engine/*/game)
 import/     image import on the first start (and the CLI tools/sh-import)
 formats/    pure readers and converters of disc and engine formats
-third_party/ lua, miniz, stb, cgltf, bcdec, imgui, volk, vma, vulkan-headers, fonts; SDL3 from the system or from source
+third_party/ lua, miniz, stb, cgltf, bcdec, imgui, volk, vma, vulkan-headers, streamline (headers), fonts; SDL3 from the system or from source
 ```
 
 Rules:

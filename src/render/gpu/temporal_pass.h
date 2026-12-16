@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// TAA, TAAU and the spatial upscale over the world (RENDER.md section 7.13): the
+// TAA, TAAU, DLSS and the spatial upscale over the world (RENDER.md section 7.13): the
 // jitter of the world's scene draws, the smaller viewport of the world layer while upscaling, the motion of posed
 // meshes and moving objects between two drawn frames, and the history's resets. Runs the native Vulkan backend's
 // passes (render/rhi/vk_temporal.h) at the end of the world layer, after the atmosphere and before the screen

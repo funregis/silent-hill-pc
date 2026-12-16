@@ -25,6 +25,18 @@ SH_TEST(temporal_off_by_default) {
     SH_CHECK(sh::post::renderScale(Upscaler::Taa, UpscaleQuality::Ultra) == 1.0f);
 }
 
+SH_TEST(temporal_dlss_falls_back) {
+    sh::post::TemporalSettings s;
+    s.upscaler = static_cast<int>(Upscaler::Dlss);
+    SH_CHECK(sh::post::upscalerOf(s) == Upscaler::Taau);
+    s.upscaler = static_cast<int>(Upscaler::Dlaa);
+    SH_CHECK(sh::post::upscalerOf(s) == Upscaler::Taa);
+    s.dlss = true;
+    SH_CHECK(sh::post::upscalerOf(s) == Upscaler::Dlaa);
+    SH_CHECK(sh::post::renderScale(Upscaler::Dlaa, UpscaleQuality::Ultra) == 1.0f);
+    SH_CHECK(near(sh::post::renderScale(Upscaler::Dlss, UpscaleQuality::Performance), 0.5f));
+}
+
 SH_TEST(temporal_quality_scales) {
     SH_CHECK(near(sh::post::renderScale(Upscaler::Taau, UpscaleQuality::Quality), 2.0f / 3.0f));
     SH_CHECK(near(sh::post::renderScale(Upscaler::Spatial, UpscaleQuality::Performance), 0.5f));

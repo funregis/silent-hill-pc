@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// Temporal anti-aliasing, temporal upscaling and the spatial upscale of the native Vulkan backend (RENDER.md
+// Temporal anti-aliasing, temporal upscaling, DLSS and the spatial upscale of the native Vulkan backend (RENDER.md
 // section 7.13, RENDER.md section 7.13): the settings, the jitter sequence, the render size of a quality mode and
 // the decision when the history no longer belongs to the picture. The passes are render/gpu/temporal_pass.h and
 // render/rhi/vk_temporal.h.
@@ -15,8 +15,10 @@ enum class Upscaler : int {
     Taa = 1,      // temporal anti-aliasing at the full resolution
     Taau = 2,     // the world drawn smaller, reconstructed to the full resolution from the jittered frames
     Spatial = 3,  // the world drawn smaller, scaled up in one frame and sharpened
+    Dlss = 4,     // as Taau, reconstructed by NVIDIA DLSS (render/rhi/vk_dlss.h)
+    Dlaa = 5,     // as Taa, by NVIDIA DLSS
 };
-constexpr int kUpscalerCount = 4;
+constexpr int kUpscalerCount = 6;
 
 enum class UpscaleQuality : int {
     Quality = 0,      // 2/3 of the size per axis
@@ -31,6 +33,7 @@ struct TemporalSettings {
     int quality = 0;          // upscale_quality (UpscaleQuality)
     float sharpness = 0.25f;  // upscale_sharpness: 0 = none
     int debug = 0;            // temporal_debug: 1 shows the motion vectors instead of the picture
+    bool dlss = false;        // the device runs DLSS (TemporalPass); no setting
     // Frame pacing of the native Vulkan swapchain.
     int present_mode = 0;      // present_mode: 0 auto (vsync: FIFO, else immediate or mailbox), 1 FIFO,
                                // 2 mailbox, 3 immediate, 4 FIFO relaxed
@@ -40,9 +43,10 @@ struct TemporalSettings {
 
 TemporalSettings& temporal();
 
+// What runs: without DLSS on the device, Taau and Taa take the place of Dlss and Dlaa.
 Upscaler upscalerOf(const TemporalSettings& s);
 
-// Share of the output size per axis the world is drawn at (1 for Off and TAA).
+// Share of the output size per axis the world is drawn at (1 for Off, TAA and DLAA).
 float renderScale(Upscaler u, UpscaleQuality q);
 
 // The i-th element (i >= 1) of the Halton sequence of `base`, in [0, 1).

@@ -123,7 +123,8 @@ set(_temporal_dir "${CMAKE_CURRENT_SOURCE_DIR}/shaders/temporal")
 set(_temporal_sources "")
 foreach(_pair IN ITEMS "motion.vert:temporalMotionVert" "motion.frag:temporalMotionFrag"
                        "resolve.comp:temporalResolveComp" "spatial.comp:temporalSpatialComp"
-                       "sharpen.comp:temporalSharpenComp" "composite.vert:temporalCompositeVert"
+                       "sharpen.comp:temporalSharpenComp" "dlss_inputs.comp:temporalDlssInputsComp"
+                       "composite.vert:temporalCompositeVert"
                        "composite.frag:temporalCompositeFrag" "resolve.frag:temporalResolveFrag"
                        "spatial.frag:temporalSpatialFrag" "composite_sharpen.frag:temporalCompositeSharpenFrag")
     string(REPLACE ":" ";" _pair "${_pair}")
@@ -150,16 +151,20 @@ foreach(_pair IN ITEMS "motion.vert:temporalMotionVert" "motion.frag:temporalMot
 endforeach()
 
 add_library(sh_rhi STATIC rhi_sdlgpu.cpp rhi_vulkan.cpp rhi_vulkan_rt.cpp vk_atmosphere.cpp vk_temporal.cpp vk_rendering.cpp
-    vk_pipeline_warm.cpp
+    vk_dlss.cpp vk_pipeline_warm.cpp
     ${_rt_shader_sources} ${_atmo_sources} ${_temporal_sources})
 target_link_libraries(sh_rhi PUBLIC sh_rhi_gl ${SH_SDL3_TARGET} PRIVATE sh_vulkan_deps)
 target_compile_options(sh_rhi PRIVATE
     $<$<OR:$<CXX_COMPILER_ID:GNU>,$<CXX_COMPILER_ID:Clang>>:-Wall -Wextra -Wpedantic>)
 set_target_properties(sh_rhi PROPERTIES POSITION_INDEPENDENT_CODE ON)
+# vk_dlss.cpp: NVIDIA Streamline's headers only; its libraries are the player's and are opened at run time.
+if(WIN32)
+    target_include_directories(sh_rhi SYSTEM PRIVATE "${PROJECT_SOURCE_DIR}/third_party/streamline/include")
+endif()
 if(NOT SH_GLSLC AND NOT SH_GLSLANG)
     message(WARNING "No glslc or glslangValidator: the SDL3 GPU backend has no shaders, renderer = vulkan falls back to gl")
 endif()
 # Vulkan structures are written {VK_STRUCTURE_TYPE_...} with the rest zeroed on purpose.
 set_source_files_properties(rhi_vulkan.cpp rhi_vulkan_rt.cpp vk_atmosphere.cpp vk_temporal.cpp vk_rendering.cpp
-    vk_pipeline_warm.cpp PROPERTIES COMPILE_OPTIONS
+    vk_dlss.cpp vk_pipeline_warm.cpp PROPERTIES COMPILE_OPTIONS
     "$<$<OR:$<CXX_COMPILER_ID:GNU>,$<CXX_COMPILER_ID:Clang>>:-Wno-missing-field-initializers>")

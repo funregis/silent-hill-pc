@@ -264,6 +264,7 @@ notice LICENSE-bcdec.txt    third_party/bcdec/include/bcdec.h  'Copyright [(]c[)
 # The native Vulkan backend (src/render/rhi/rhi_vulkan.cpp) compiles these in.
 cp "$ROOT/third_party/volk/LICENSE.md" "$STAGE/licenses/LICENSE-volk.txt"
 cp "$ROOT/third_party/vma/LICENSE.txt" "$STAGE/licenses/LICENSE-VulkanMemoryAllocator.txt"
+cp "$ROOT/third_party/streamline/license.txt" "$STAGE/licenses/LICENSE-Streamline.txt"
 cp "$ROOT/third_party/vulkan-headers/LICENSES/Apache-2.0.txt" "$STAGE/licenses/LICENSE-Vulkan-Headers-Apache-2.0.txt"
 # The multiplayer transport (cmake/coop_net.cmake), when the build had its sources.
 LDC="$ROOT/third_party/deps/src/libdatachannel"

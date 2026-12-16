@@ -1,0 +1,30 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// What DLSS reads besides the picture (vk_temporal.cpp): a motion vector for every drawn pixel, to the same point in
+// the frame before in shares of the picture, and a perspective depth in place of the scene's linear one.
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+#include "common.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(set = 0, binding = 11, rg16f) uniform writeonly image2D i_motionOut;
+layout(set = 0, binding = 12, r32f) uniform writeonly image2D i_depthOut;
+
+const float kNear = 16.0;  // kDlssNear of vk_temporal.cpp
+
+void main() {
+    ivec2 t = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(t, ivec2(u_src.zw)))) return;
+    float far = u_jitter.z;
+    float z = min(texelFetch(t_depth, t + ivec2(u_src.xy), 0).r, 1.0) * far;
+    vec4 m = texelFetch(t_motion, t, 0);
+    vec2 motion = m.xy;
+    if (m.w < 0.5 || m.w > 2.5) {
+        vec2 p = vec2(t) + 0.5 - u_jitter.xy;
+        vec4 v = vec4(ViewAt(p, z), 1.0);
+        vec3 pv = vec3(dot(u_reproj0, v), dot(u_reproj1, v), dot(u_reproj2, v));
+        motion = UvOfNdc(u_prevProj.xy * pv.xy / max(pv.z, 1e-3) + u_prevProj.zw) - p / u_src.zw;
+    }
+    imageStore(i_motionOut, t, vec4(motion, 0.0, 0.0));
+    imageStore(i_depthOut, t, vec4(far / (far - kNear) * (1.0 - kNear / max(z, kNear))));
+}

@@ -109,12 +109,17 @@ The renderer is chosen in *Options > Graphics* (the change applies after a resta
 | Without a GPU | runs on the CPU through Mesa llvmpipe | no | no |
 | Base picture (fog, flashlight and its shadows, post-processing) | yes | yes | yes |
 | HDR, TAA / TAAU, ambient occlusion, volumetric fog, sun | no | no | yes |
+| NVIDIA DLSS / DLAA | no | no | yes, on Windows with an RTX card and NVIDIA's files (below) |
 | Ray tracing (shadows, reflections, bounce light; `ultra_rtx`) | no | no | yes, on a GPU with ray queries |
 | Model upscaling (experimental) | no | no | yes |
 | Texture upscaling (experimental; the upscaler itself needs a Vulkan GPU) | yes | yes | yes |
 | Map, fire and gun flash lights | without shadows | without shadows | shadows with ray tracing |
 
 Vulkan is the choice for any current GPU: all the newer graphics need it. OpenGL is for old or weak machines and for running without a GPU. SDL3 GPU is mainly the fallback when the Vulkan backend cannot start.
+
+### NVIDIA DLSS
+
+*Options > Graphics > AA and Upscaling* offers DLSS (the world drawn smaller, *Upscale Quality* says how much) and DLAA (full size) on Windows with the Vulkan renderer and a GeForce RTX card, once four files of NVIDIA's are in the game's folder or in a folder `dlss` inside it: `sl.interposer.dll`, `sl.common.dll`, `sl.dlss.dll` and `nvngx_dlss.dll`. They belong to NVIDIA and are not part of this project, so no package contains them; NVIDIA publishes them in the releases of its [Streamline SDK](https://github.com/NVIDIA-RTX/Streamline/releases) (2.14 or newer, folder `bin/x64`). Restart the game after adding them. In `config.cfg` the values are `upscaler = 4` and `5`. When DLSS does not appear, the game's log has a line `DLSS unavailable:` with the reason; TAAU and TAA run in its place.
 
 ## Differences from the original
 

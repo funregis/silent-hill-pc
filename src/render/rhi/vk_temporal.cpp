@@ -11,6 +11,7 @@
 #include "render/rhi/vk_temporal.h"
 
 #include "render/rhi/rhi_vulkan_native.h"
+#include "render/rhi/vk_dlss.h"
 #include "render/rhi/vk_rendering.h"
 #include "render/rhi/shaders/embedded.h"
 
@@ -25,6 +26,7 @@ Shader temporalMotionFrag();
 Shader temporalResolveComp();
 Shader temporalSpatialComp();
 Shader temporalSharpenComp();
+Shader temporalDlssInputsComp();
 Shader temporalCompositeVert();
 Shader temporalCompositeFrag();
 Shader temporalResolveFrag();
@@ -40,6 +42,9 @@ constexpr VkFormat kMotionFormat = VK_FORMAT_R32G32B32A32_SFLOAT;
 constexpr VkFormat kMotionDepthFormat = VK_FORMAT_D32_SFLOAT;
 constexpr VkFormat kHistoryFormat = VK_FORMAT_R16G16B16A16_SFLOAT;
 constexpr VkFormat kHistoryDepthFormat = VK_FORMAT_R32_SFLOAT;
+constexpr VkFormat kDlssMotionFormat = VK_FORMAT_R16G16_SFLOAT;
+constexpr VkFormat kDlssDepthFormat = VK_FORMAT_R32_SFLOAT;
+constexpr float kDlssNear = 16.0f;  // kNear of dlss_inputs.comp
 // Motion is only drawn for moving meshes, which are near: 16-bit floats keep their picture offset to a small fraction
 // of a pixel and their depth well inside the disocclusion test's 10 %.
 constexpr VkFormat kTilerMotionFormat = VK_FORMAT_R16G16B16A16_SFLOAT;
@@ -56,8 +61,12 @@ enum Binding : std::uint32_t {
     kResult = 8,
     kStage = 9,
     kResultSampled = 10,
-    kBindingCount = 11
+    kDlssMotionOut = 11,
+    kDlssDepthOut = 12,
+    kBindingCount = 13
 };
+// Without DLSS the set ends here: a device may allow only four storage images.
+constexpr std::uint32_t kPlainBindings = kDlssMotionOut;
 
 // std140 Temporal block of shaders/temporal/common.glsl.
 struct Block {
@@ -102,12 +111,21 @@ bool formatHas(VkPhysicalDevice physical, VkFormat format, VkFormatFeatureFlags 
 class VulkanTemporal final : public Temporal {
 public:
     VulkanTemporal(Device& device, const vkn::Context& ctx, bool tiler)
-        : device_(device), ctx_(ctx), tiler_(tiler), motionFormat_(tiler ? kTilerMotionFormat : kMotionFormat) {}
+        : device_(device),
+          ctx_(ctx),
+          tiler_(tiler),
+          dlss_(!tiler && ctx.dlss && ctx.dlss->ready()),
+          bindings_(dlss_ ? kBindingCount : kPlainBindings),
+          motionFormat_(tiler ? kTilerMotionFormat : kMotionFormat) {}
     ~VulkanTemporal() override;
 
     Result<void> init();
     Result<void> apply(const TemporalInputs& in) override;
-    void reset() override { historyValid_ = false; }
+    void reset() override { historyValid_ = dlssValid_ = false; }
+    std::string dlssUnavailable() const override {
+        if (tiler_) return "needs a desktop GPU";
+        return dlss_ && ctx_.dlss->ready() ? std::string() : ctx_.dlss->unavailable();
+    }
     TextureH result() const override { return resultPending_ ? historyTex_[resultIndex_] : TextureH{}; }
     Result<void> applyResult() override;
 
@@ -129,11 +147,14 @@ private:
     Device& device_;
     vkn::Context ctx_;
     bool tiler_ = false;
+    bool dlss_ = false;  // made with the DLSS passes
+    std::uint32_t bindings_ = kPlainBindings;
     VkFormat motionFormat_ = kMotionFormat;
     VkPipeline resolveFrag_ = VK_NULL_HANDLE, spatialFrag_ = VK_NULL_HANDLE;
     VkDescriptorSetLayout setLayout_ = VK_NULL_HANDLE;
     VkPipelineLayout layout_ = VK_NULL_HANDLE;
     VkPipeline resolve_ = VK_NULL_HANDLE, spatial_ = VK_NULL_HANDLE, sharpen_ = VK_NULL_HANDLE;
+    VkPipeline dlssInputs_ = VK_NULL_HANDLE;
     VkPipeline motion_ = VK_NULL_HANDLE;
     VkShaderModule motionVs_ = VK_NULL_HANDLE, motionFs_ = VK_NULL_HANDLE;
     VkShaderModule compositeVs_ = VK_NULL_HANDLE, compositeFs_ = VK_NULL_HANDLE;
@@ -145,6 +166,7 @@ private:
     VkSampler nearest_ = VK_NULL_HANDLE, linear_ = VK_NULL_HANDLE;
     std::vector<Slot> slots_;
     GpuImage motionImage_, motionDepth_, result_;
+    GpuImage dlssMotion_, dlssDepth_;
     GpuImage history_[2], historyDepth_[2];
     int current_ = 0;  // the history written by the next apply
     // A tiler's histories as RHI textures (Temporal::result) and the composite a folded apply left owed.
@@ -156,16 +178,17 @@ private:
     TextureH resultColor_;
     float resultDst_[4] = {};
     bool historyValid_ = false;
+    bool dlssValid_ = false;  // DLSS made the frame before
     std::uint64_t appliedSerial_ = 0;
 };
 
 VulkanTemporal::~VulkanTemporal() {
     VkDevice dev = ctx_.device;
     VmaAllocator vma = ctx_.allocator;
-    std::vector<VkPipeline> pipes{resolve_, spatial_, sharpen_, motion_, resolveFrag_, spatialFrag_};
+    std::vector<VkPipeline> pipes{resolve_, spatial_, sharpen_, dlssInputs_, motion_, resolveFrag_, spatialFrag_};
     for (const Variant& v : composites_) pipes.push_back(v.pipeline);
-    std::vector<GpuImage> images{motionImage_, motionDepth_,     result_,         history_[0],
-                                 history_[1],  historyDepth_[0], historyDepth_[1]};
+    std::vector<GpuImage> images{motionImage_, motionDepth_,     result_,          dlssMotion_, dlssDepth_,
+                                 history_[0],  history_[1],      historyDepth_[0], historyDepth_[1]};
     for (TextureH t : historyTex_)
         if (t) device_.destroy(t);
     std::vector<Slot> slots = slots_;
@@ -210,19 +233,20 @@ const VkDescriptorType kTypes[kBindingCount] = {
     VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
     VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,          VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
     VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,          VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
-    VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER};
+    VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
+    VK_DESCRIPTOR_TYPE_STORAGE_IMAGE};
 
 Result<void> VulkanTemporal::init() {
     VkDevice dev = ctx_.device;
     std::array<VkDescriptorSetLayoutBinding, kBindingCount> b{};
-    for (std::uint32_t i = 0; i < kBindingCount; ++i) {
+    for (std::uint32_t i = 0; i < bindings_; ++i) {
         b[i].binding = i;
         b[i].descriptorType = kTypes[i];
         b[i].descriptorCount = 1;
         b[i].stageFlags = VK_SHADER_STAGE_COMPUTE_BIT | VK_SHADER_STAGE_FRAGMENT_BIT | VK_SHADER_STAGE_VERTEX_BIT;
     }
     VkDescriptorSetLayoutCreateInfo sl{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
-    sl.bindingCount = kBindingCount;
+    sl.bindingCount = bindings_;
     sl.pBindings = b.data();
     if (VkResult r = vkCreateDescriptorSetLayout(dev, &sl, nullptr, &setLayout_); r != VK_SUCCESS)
         return Result<void>::fail(vkFail("set layout", r));
@@ -249,6 +273,8 @@ Result<void> VulkanTemporal::init() {
         (!compute(embedded::temporalResolveComp(), &resolve_) || !compute(embedded::temporalSpatialComp(), &spatial_) ||
          !compute(embedded::temporalSharpenComp(), &sharpen_)))
         return Result<void>::fail("temporal: the compute shaders are missing or were refused");
+    if (dlss_ && !compute(embedded::temporalDlssInputsComp(), &dlssInputs_))
+        return Result<void>::fail("temporal: the DLSS input shader is missing or was refused");
     motionVs_ = module(embedded::temporalMotionVert());
     motionFs_ = module(embedded::temporalMotionFrag());
     compositeVs_ = module(embedded::temporalCompositeVert());
@@ -291,7 +317,7 @@ Result<void> VulkanTemporal::init() {
         slot.mapped = info.pMappedData;
         const VkDescriptorPoolSize sizes[] = {{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1},
                                               {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 7},
-                                              {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 3}};
+                                              {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 5}};
         VkDescriptorPoolCreateInfo pi{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
         pi.maxSets = 1;
         pi.poolSizeCount = 3;
@@ -378,6 +404,10 @@ Result<void> VulkanTemporal::ensureImages(VkCommandBuffer cmd, std::uint32_t sw,
         return r;
     if (!tiler_)
         if (auto r = want(result_, kHistoryFormat, dw, dh, store); !r) return r;
+    if (dlss_) {
+        if (auto r = want(dlssMotion_, kDlssMotionFormat, sw, sh, store); !r) return r;
+        if (auto r = want(dlssDepth_, kDlssDepthFormat, sw, sh, store); !r) return r;
+    }
     for (int i = 0; i < 2; ++i) {
         if (!history_[i].image || history_[i].w != dw || history_[i].h != dh) historyAdopted_[i] = false;
         if (auto r = want(history_[i], kHistoryFormat, dw, dh, tiler_ ? drawn : store); !r) return r;
@@ -728,7 +758,9 @@ Result<void> VulkanTemporal::apply(const TemporalInputs& in) {
     std::memcpy(blk.dst, dst, sizeof dst);
     std::memcpy(blk.proj, in.proj.data(), sizeof blk.proj);
     std::memcpy(blk.prevProj, in.prev_proj.data(), sizeof blk.prevProj);
-    const float jitter[4] = {in.jitter[0], in.jitter[1], in.sz_max, static_cast<float>(static_cast<int>(in.mode))};
+    // A frame DLSS refuses is resolved as TAAU.
+    const TemporalMode shown = in.mode == TemporalMode::Dlss ? TemporalMode::Taa : in.mode;
+    const float jitter[4] = {in.jitter[0], in.jitter[1], in.sz_max, static_cast<float>(static_cast<int>(shown))};
     std::memcpy(blk.jitter, jitter, sizeof jitter);
     std::memcpy(blk.reproj, in.reproject.data(), sizeof blk.reproj);
     const float params[4] = {reset ? 1.0f : 0.0f,
@@ -764,10 +796,12 @@ Result<void> VulkanTemporal::apply(const TemporalInputs& in) {
         {VK_NULL_HANDLE, histDepthOut.view, gen},
         {VK_NULL_HANDLE, result_.view, gen},
         {nearest_, histOut.view, own},
-        {nearest_, result_.view, gen}};
+        {nearest_, result_.view, gen},
+        {VK_NULL_HANDLE, dlssMotion_.view, gen},
+        {VK_NULL_HANDLE, dlssDepth_.view, gen}};
     std::array<VkWriteDescriptorSet, kBindingCount> w{};
     std::uint32_t writes = 0;
-    for (std::uint32_t i = 0; i < kBindingCount; ++i) {
+    for (std::uint32_t i = 0; i < bindings_; ++i) {
         // The tiler's shaders use none of the images it does not make; unused bindings may stay unwritten.
         if (tiler_ &&
             (i == kHistoryDepthIn || i == kHistoryOut || i == kHistoryDepthOut || i == kResult || i == kResultSampled))
@@ -835,9 +869,41 @@ Result<void> VulkanTemporal::apply(const TemporalInputs& in) {
         barrier(cmd);
     }
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, layout_, 0, 1, &set, 0, nullptr);
-    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, temporal ? resolve_ : spatial_);
-    vkCmdDispatch(cmd, (dw + 7) / 8, (dh + 7) / 8, 1);
-    barrier(cmd);
+    bool upscaled = false;
+    if (in.mode == TemporalMode::Dlss && dlss_ && ctx_.dlss->ready()) {
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, dlssInputs_);
+        vkCmdDispatch(cmd, (sw + 7) / 8, (sh + 7) / 8, 1);
+        barrier(cmd);
+        const VkImageUsageFlags kept = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+        DlssFrame f;
+        f.color = {color.image,
+                   color.sampledView ? color.sampledView : color.view,
+                   color.format,
+                   ro,
+                   VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT,
+                   color.width,
+                   color.height,
+                   {{static_cast<std::int32_t>(src[0]), static_cast<std::int32_t>(src[1])}, {sw, sh}}};
+        f.depth = {dlssDepth_.image, dlssDepth_.view, kDlssDepthFormat, gen, kept, sw, sh, {{0, 0}, {sw, sh}}};
+        f.motion = {dlssMotion_.image, dlssMotion_.view, kDlssMotionFormat, gen, kept, sw, sh, {{0, 0}, {sw, sh}}};
+        f.output = {histOut.image, histOut.view, kHistoryFormat, gen, kept, dw, dh, {{0, 0}, {dw, dh}}};
+        f.jitter = in.jitter;
+        f.nearZ = kDlssNear;
+        f.farZ = in.sz_max;
+        f.fovY = 2.0f * std::atan(1.0f / std::max(std::fabs(in.proj[1]), 1e-3f));
+        f.quality = in.quality;
+        f.hdr = color.format == VK_FORMAT_R16G16B16A16_SFLOAT;
+        f.reset = in.reset || !dlssValid_;
+        f.frame = static_cast<std::uint32_t>(serial);
+        upscaled = ctx_.dlss->evaluate(cmd, f);
+        barrier(cmd);
+        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, layout_, 0, 1, &set, 0, nullptr);
+    }
+    if (!upscaled) {
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, temporal ? resolve_ : spatial_);
+        vkCmdDispatch(cmd, (dw + 7) / 8, (dh + 7) / 8, 1);
+        barrier(cmd);
+    }
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, sharpen_);
     vkCmdDispatch(cmd, (dw + 7) / 8, (dh + 7) / 8, 1);
     barrier(cmd);
@@ -865,8 +931,9 @@ Result<void> VulkanTemporal::apply(const TemporalInputs& in) {
     vkn::transition(device_, in.color, color.rest);
     vkn::endSpan(device_);
 
-    // Only a temporal frame leaves a history the next one may continue.
-    historyValid_ = in.mode == TemporalMode::Taa;
+    // Only a temporal frame leaves a history the next one may continue, and DLSS keeps its own.
+    historyValid_ = shown == TemporalMode::Taa && !upscaled;
+    dlssValid_ = upscaled;
     current_ = 1 - current_;
     return Result<void>::ok();
 }

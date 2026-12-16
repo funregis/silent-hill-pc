@@ -12,11 +12,13 @@ TemporalSettings& temporal() {
 }
 
 Upscaler upscalerOf(const TemporalSettings& s) {
-    return static_cast<Upscaler>(std::clamp(s.upscaler, 0, kUpscalerCount - 1));
+    const auto u = static_cast<Upscaler>(std::clamp(s.upscaler, 0, kUpscalerCount - 1));
+    if (s.dlss) return u;
+    return u == Upscaler::Dlss ? Upscaler::Taau : u == Upscaler::Dlaa ? Upscaler::Taa : u;
 }
 
 float renderScale(Upscaler u, UpscaleQuality q) {
-    if (u != Upscaler::Taau && u != Upscaler::Spatial) return 1.0f;
+    if (u != Upscaler::Taau && u != Upscaler::Spatial && u != Upscaler::Dlss) return 1.0f;
     switch (q) {
         case UpscaleQuality::Quality:
             return 2.0f / 3.0f;
