@@ -18,7 +18,7 @@ On macOS:
 
 On Android: install the APK from the Releases page (`universal` fits any device) and start it; the import screen's Browse opens the system file picker. Choose a `.zip` holding the `.cue` and `.bin` (a lone `.bin` works too; a `.cue` cannot name its `.bin` through the picker). The game keeps its data, settings and saves in the app's own folder, `Android/data/<app id>/files/` on the shared storage. The back key is Esc.
 
-The first start opens a quick setup before anything else: the language, the renderer (OpenGL, close to the original and light enough for any machine, or Vulkan with HDR, volumetric fog, ray tracing and upscaling), a graphics preset and the display, each preselected from the detected graphics card. *Apply* writes them into `config.cfg`; everything else is in the in-game *Options*, where *Run Quick Setup* brings the screen back (so does `--setup`).
+The first start opens a quick setup before anything else: the language, the renderer (OpenGL, close to the original and light enough for any machine, or Vulkan with HDR, volumetric fog, ray tracing and upscaling), a graphics preset, on Windows with Vulkan who scales the picture up (the game itself, NVIDIA DLSS or AMD FSR, with a button that downloads what the last two need; [below](#nvidia-dlss-and-amd-fsr)) and the display, each preselected from the detected graphics card. *Apply* writes them into `config.cfg`; everything else is in the in-game *Options*, where *Run Quick Setup* brings the screen back (so does `--setup`).
 
 Then the game imports the disc image into `gamedata/` and shows a progress window; this takes from half a minute to a few minutes and happens once. After that the disc image is no longer read. A newer release that needs a new import does it by itself from the same image; when that image is gone, the window asks for it again (*Update*), and *Skip* plays with the data already imported until the next start asks again. When no image is found, the window asks for it: press Browse, type the path or drop the file onto the window, then Import; the path is remembered in `config.cfg` (`import_image`).
 
@@ -35,7 +35,7 @@ Unpack the new release over the old folder. Your settings (`config.cfg`; the pac
 | `--image <path>` | the disc image to import |
 | `--reimport` | import again, replacing the imported data |
 | `--quit-after-import` | import if needed, then exit |
-| `--setup` | show the quick setup (language, renderer, graphics, display) before the game |
+| `--setup` | show the quick setup (language, renderer, graphics, upscaling, display) before the game |
 | `--data-dir <dir>` | use another imported-data folder |
 | `--renderer gl\|vulkan\|sdlgpu` | override the renderer of the config for this run ([Renderers](#renderers)) |
 | `--version` | print the engine version |
@@ -110,6 +110,7 @@ The renderer is chosen in *Options > Graphics* (the change applies after a resta
 | Base picture (fog, flashlight and its shadows, post-processing) | yes | yes | yes |
 | HDR, TAA / TAAU, ambient occlusion, volumetric fog, sun | no | no | yes |
 | NVIDIA DLSS / DLAA | no | no | yes, on Windows with an RTX card and NVIDIA's files (below) |
+| AMD FSR | no | no | yes, on Windows with AMD's files (below) |
 | Ray tracing (shadows, reflections, bounce light; `ultra_rtx`) | no | no | yes, on a GPU with ray queries |
 | Model upscaling (experimental) | no | no | yes |
 | Texture upscaling (experimental; the upscaler itself needs a Vulkan GPU) | yes | yes | yes |
@@ -117,9 +118,15 @@ The renderer is chosen in *Options > Graphics* (the change applies after a resta
 
 Vulkan is the choice for any current GPU: all the newer graphics need it. OpenGL is for old or weak machines and for running without a GPU. SDL3 GPU is mainly the fallback when the Vulkan backend cannot start.
 
-### NVIDIA DLSS
+### NVIDIA DLSS and AMD FSR
 
-*Options > Graphics > AA and Upscaling* offers DLSS (the world drawn smaller, *Upscale Quality* says how much) and DLAA (full size) on Windows with the Vulkan renderer and a GeForce RTX card, once four files of NVIDIA's are in the game's folder or in a folder `dlss` inside it: `sl.interposer.dll`, `sl.common.dll`, `sl.dlss.dll` and `nvngx_dlss.dll`. They belong to NVIDIA and are not part of this project, so no package contains them; NVIDIA publishes them in the releases of its [Streamline SDK](https://github.com/NVIDIA-RTX/Streamline/releases) (2.14 or newer, folder `bin/x64`). Restart the game after adding them. In `config.cfg` the values are `upscaler = 4` and `5`. When DLSS does not appear, the game's log has a line `DLSS unavailable:` with the reason; TAAU and TAA run in its place.
+Both draw the world smaller (*Upscale Quality* says how much) and rebuild the full picture, or smooth a full-size one: DLSS and DLAA need a GeForce RTX card; FSR runs on any card, as FSR 4 on a Radeon RX 6000 or newer with AMD's driver 26.10.1 or newer and as FSR 3.1 elsewhere. The game's log names the version that runs. Both need Windows and the Vulkan renderer.
+
+Their libraries belong to NVIDIA and AMD, so no package of this project contains them. The quick setup downloads them: choose DLSS or FSR on its *Upscaling* page, then *Download*. To see the page again later use *Options > Run Quick Setup* or start the game with `--setup`. The files come from the makers' own pages (32 MB from NVIDIA, 36 MB from AMD), are checked against the checksums the game carries before any is put in place, and go into a folder `dlss` or `fsr` in the game's folder with their licence. The request names only the program, nothing of you or your PC.
+
+By hand: `sl.interposer.dll`, `sl.common.dll`, `sl.dlss.dll` and `nvngx_dlss.dll` from the folder `bin/x64` of a [Streamline SDK](https://github.com/NVIDIA-RTX/Streamline/releases) release (2.14 or newer) into `dlss`; `amd_fidelityfx_loader_vk.dll` and `amd_fidelityfx_upscaler_vk.dll` from `Kits/FidelityFX/signedbin` of the [AMD FSR SDK](https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK) (2.4 or newer) into `fsr`. Restart the game after adding them.
+
+*Options > Graphics > AA and Upscaling* switches between them in the game. In `config.cfg` the values are `upscaler = 4` (DLSS), `5` (DLAA), `6` (FSR) and `7` (FSR at full size). When one does not appear, the log has a line `DLSS unavailable:` or `FSR unavailable:` with the reason; TAAU or TAA runs in its place. They do not run with MSAA, which the quick setup switches off with them.
 
 ## Differences from the original
 

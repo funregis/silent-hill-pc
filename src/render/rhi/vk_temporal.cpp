@@ -12,10 +12,12 @@
 
 #include "render/rhi/rhi_vulkan_native.h"
 #include "render/rhi/vk_dlss.h"
+#include "render/rhi/vk_fsr.h"
 #include "render/rhi/vk_rendering.h"
 #include "render/rhi/shaders/embedded.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <vector>
@@ -26,7 +28,7 @@ Shader temporalMotionFrag();
 Shader temporalResolveComp();
 Shader temporalSpatialComp();
 Shader temporalSharpenComp();
-Shader temporalDlssInputsComp();
+Shader temporalUpscaleInputsComp();
 Shader temporalCompositeVert();
 Shader temporalCompositeFrag();
 Shader temporalResolveFrag();
@@ -42,9 +44,10 @@ constexpr VkFormat kMotionFormat = VK_FORMAT_R32G32B32A32_SFLOAT;
 constexpr VkFormat kMotionDepthFormat = VK_FORMAT_D32_SFLOAT;
 constexpr VkFormat kHistoryFormat = VK_FORMAT_R16G16B16A16_SFLOAT;
 constexpr VkFormat kHistoryDepthFormat = VK_FORMAT_R32_SFLOAT;
-constexpr VkFormat kDlssMotionFormat = VK_FORMAT_R16G16_SFLOAT;
-constexpr VkFormat kDlssDepthFormat = VK_FORMAT_R32_SFLOAT;
-constexpr float kDlssNear = 16.0f;  // kNear of dlss_inputs.comp
+constexpr VkFormat kUpscaleMotionFormat = VK_FORMAT_R16G16_SFLOAT;
+constexpr VkFormat kUpscaleDepthFormat = VK_FORMAT_R32_SFLOAT;
+constexpr float kUpscaleNear = 16.0f;  // kNear of upscale_inputs.comp
+constexpr float kUnitMeters = 1.0f / 256.0f;
 // Motion is only drawn for moving meshes, which are near: 16-bit floats keep their picture offset to a small fraction
 // of a pixel and their depth well inside the disocclusion test's 10 %.
 constexpr VkFormat kTilerMotionFormat = VK_FORMAT_R16G16B16A16_SFLOAT;
@@ -61,12 +64,13 @@ enum Binding : std::uint32_t {
     kResult = 8,
     kStage = 9,
     kResultSampled = 10,
-    kDlssMotionOut = 11,
-    kDlssDepthOut = 12,
-    kBindingCount = 13
+    kUpscaleMotionOut = 11,
+    kUpscaleDepthOut = 12,
+    kUpscaleColorOut = 13,
+    kBindingCount = 14
 };
-// Without DLSS the set ends here: a device may allow only four storage images.
-constexpr std::uint32_t kPlainBindings = kDlssMotionOut;
+// Without DLSS and FSR the set ends here: a device may allow only four storage images.
+constexpr std::uint32_t kPlainBindings = kUpscaleMotionOut;
 
 // std140 Temporal block of shaders/temporal/common.glsl.
 struct Block {
@@ -115,17 +119,23 @@ public:
           ctx_(ctx),
           tiler_(tiler),
           dlss_(!tiler && ctx.dlss && ctx.dlss->ready()),
-          bindings_(dlss_ ? kBindingCount : kPlainBindings),
+          fsr_(!tiler && ctx.fsr && ctx.fsr->ready()),
+          bindings_(dlss_ || fsr_ ? kBindingCount : kPlainBindings),
           motionFormat_(tiler ? kTilerMotionFormat : kMotionFormat) {}
     ~VulkanTemporal() override;
 
     Result<void> init();
     Result<void> apply(const TemporalInputs& in) override;
-    void reset() override { historyValid_ = dlssValid_ = false; }
+    void reset() override { historyValid_ = upscalerValid_ = false; }
     std::string dlssUnavailable() const override {
         if (tiler_) return "needs a desktop GPU";
         return dlss_ && ctx_.dlss->ready() ? std::string() : ctx_.dlss->unavailable();
     }
+    std::string fsrUnavailable() const override {
+        if (tiler_) return "needs a desktop GPU";
+        return fsr_ && ctx_.fsr->ready() ? std::string() : ctx_.fsr->unavailable();
+    }
+    std::string fsrVersion() const override { return fsr_ ? ctx_.fsr->version() : std::string(); }
     TextureH result() const override { return resultPending_ ? historyTex_[resultIndex_] : TextureH{}; }
     Result<void> applyResult() override;
 
@@ -147,14 +157,14 @@ private:
     Device& device_;
     vkn::Context ctx_;
     bool tiler_ = false;
-    bool dlss_ = false;  // made with the DLSS passes
+    bool dlss_ = false, fsr_ = false;  // made with what DLSS, FSR need
     std::uint32_t bindings_ = kPlainBindings;
     VkFormat motionFormat_ = kMotionFormat;
     VkPipeline resolveFrag_ = VK_NULL_HANDLE, spatialFrag_ = VK_NULL_HANDLE;
     VkDescriptorSetLayout setLayout_ = VK_NULL_HANDLE;
     VkPipelineLayout layout_ = VK_NULL_HANDLE;
     VkPipeline resolve_ = VK_NULL_HANDLE, spatial_ = VK_NULL_HANDLE, sharpen_ = VK_NULL_HANDLE;
-    VkPipeline dlssInputs_ = VK_NULL_HANDLE;
+    VkPipeline upscaleInputs_ = VK_NULL_HANDLE;
     VkPipeline motion_ = VK_NULL_HANDLE;
     VkShaderModule motionVs_ = VK_NULL_HANDLE, motionFs_ = VK_NULL_HANDLE;
     VkShaderModule compositeVs_ = VK_NULL_HANDLE, compositeFs_ = VK_NULL_HANDLE;
@@ -166,7 +176,7 @@ private:
     VkSampler nearest_ = VK_NULL_HANDLE, linear_ = VK_NULL_HANDLE;
     std::vector<Slot> slots_;
     GpuImage motionImage_, motionDepth_, result_;
-    GpuImage dlssMotion_, dlssDepth_;
+    GpuImage upscaleMotion_, upscaleDepth_, upscaleColor_;
     GpuImage history_[2], historyDepth_[2];
     int current_ = 0;  // the history written by the next apply
     // A tiler's histories as RHI textures (Temporal::result) and the composite a folded apply left owed.
@@ -178,17 +188,18 @@ private:
     TextureH resultColor_;
     float resultDst_[4] = {};
     bool historyValid_ = false;
-    bool dlssValid_ = false;  // DLSS made the frame before
+    bool upscalerValid_ = false;  // DLSS or FSR made the frame before
+    std::chrono::steady_clock::time_point lastUpscale_{};
     std::uint64_t appliedSerial_ = 0;
 };
 
 VulkanTemporal::~VulkanTemporal() {
     VkDevice dev = ctx_.device;
     VmaAllocator vma = ctx_.allocator;
-    std::vector<VkPipeline> pipes{resolve_, spatial_, sharpen_, dlssInputs_, motion_, resolveFrag_, spatialFrag_};
+    std::vector<VkPipeline> pipes{resolve_, spatial_, sharpen_, upscaleInputs_, motion_, resolveFrag_, spatialFrag_};
     for (const Variant& v : composites_) pipes.push_back(v.pipeline);
-    std::vector<GpuImage> images{motionImage_, motionDepth_,     result_,          dlssMotion_, dlssDepth_,
-                                 history_[0],  history_[1],      historyDepth_[0], historyDepth_[1]};
+    std::vector<GpuImage> images{motionImage_, motionDepth_,     result_,        upscaleMotion_,   upscaleDepth_,
+                                 upscaleColor_, history_[0],      history_[1],    historyDepth_[0], historyDepth_[1]};
     for (TextureH t : historyTex_)
         if (t) device_.destroy(t);
     std::vector<Slot> slots = slots_;
@@ -234,7 +245,7 @@ const VkDescriptorType kTypes[kBindingCount] = {
     VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,          VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
     VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,          VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
     VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
-    VK_DESCRIPTOR_TYPE_STORAGE_IMAGE};
+    VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,          VK_DESCRIPTOR_TYPE_STORAGE_IMAGE};
 
 Result<void> VulkanTemporal::init() {
     VkDevice dev = ctx_.device;
@@ -273,8 +284,8 @@ Result<void> VulkanTemporal::init() {
         (!compute(embedded::temporalResolveComp(), &resolve_) || !compute(embedded::temporalSpatialComp(), &spatial_) ||
          !compute(embedded::temporalSharpenComp(), &sharpen_)))
         return Result<void>::fail("temporal: the compute shaders are missing or were refused");
-    if (dlss_ && !compute(embedded::temporalDlssInputsComp(), &dlssInputs_))
-        return Result<void>::fail("temporal: the DLSS input shader is missing or was refused");
+    if ((dlss_ || fsr_) && !compute(embedded::temporalUpscaleInputsComp(), &upscaleInputs_))
+        return Result<void>::fail("temporal: the upscalers' input shader is missing or was refused");
     motionVs_ = module(embedded::temporalMotionVert());
     motionFs_ = module(embedded::temporalMotionFrag());
     compositeVs_ = module(embedded::temporalCompositeVert());
@@ -317,7 +328,7 @@ Result<void> VulkanTemporal::init() {
         slot.mapped = info.pMappedData;
         const VkDescriptorPoolSize sizes[] = {{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1},
                                               {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 7},
-                                              {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 5}};
+                                              {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 6}};
         VkDescriptorPoolCreateInfo pi{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
         pi.maxSets = 1;
         pi.poolSizeCount = 3;
@@ -404,9 +415,11 @@ Result<void> VulkanTemporal::ensureImages(VkCommandBuffer cmd, std::uint32_t sw,
         return r;
     if (!tiler_)
         if (auto r = want(result_, kHistoryFormat, dw, dh, store); !r) return r;
-    if (dlss_) {
-        if (auto r = want(dlssMotion_, kDlssMotionFormat, sw, sh, store); !r) return r;
-        if (auto r = want(dlssDepth_, kDlssDepthFormat, sw, sh, store); !r) return r;
+    if (dlss_ || fsr_) {
+        if (auto r = want(upscaleMotion_, kUpscaleMotionFormat, sw, sh, store); !r) return r;
+        if (auto r = want(upscaleDepth_, kUpscaleDepthFormat, sw, sh, store); !r) return r;
+        // Only FSR reads the copy of the picture, but the shader's set always names an image.
+        if (auto r = want(upscaleColor_, kHistoryFormat, fsr_ ? sw : 1, fsr_ ? sh : 1, store); !r) return r;
     }
     for (int i = 0; i < 2; ++i) {
         if (!history_[i].image || history_[i].w != dw || history_[i].h != dh) historyAdopted_[i] = false;
@@ -759,13 +772,17 @@ Result<void> VulkanTemporal::apply(const TemporalInputs& in) {
     std::memcpy(blk.proj, in.proj.data(), sizeof blk.proj);
     std::memcpy(blk.prevProj, in.prev_proj.data(), sizeof blk.prevProj);
     // A frame DLSS refuses is resolved as TAAU.
-    const TemporalMode shown = in.mode == TemporalMode::Dlss ? TemporalMode::Taa : in.mode;
+    const bool byDlss = in.mode == TemporalMode::Dlss && dlss_ && ctx_.dlss->ready();
+    const bool byFsr = in.mode == TemporalMode::Fsr && fsr_ && ctx_.fsr->ready();
+    const bool copied = byFsr && (src[0] != 0.0f || src[1] != 0.0f);
+    const TemporalMode shown =
+        in.mode == TemporalMode::Dlss || in.mode == TemporalMode::Fsr ? TemporalMode::Taa : in.mode;
     const float jitter[4] = {in.jitter[0], in.jitter[1], in.sz_max, static_cast<float>(static_cast<int>(shown))};
     std::memcpy(blk.jitter, jitter, sizeof jitter);
     std::memcpy(blk.reproj, in.reproject.data(), sizeof blk.reproj);
     const float params[4] = {reset ? 1.0f : 0.0f,
                              in.mode == TemporalMode::Motion ? 0.0f : std::clamp(in.sharpness, 0.0f, 1.0f), 0.0f,
-                             tiler_ && temporal && vbytes > 0 ? 1.0f : 0.0f};
+                             copied || (tiler_ && temporal && vbytes > 0) ? 1.0f : 0.0f};
     std::memcpy(blk.params, params, sizeof params);
     std::memcpy(slot.mapped, &blk, sizeof blk);
     vmaFlushAllocation(ctx_.allocator, slot.uboAlloc, 0, VK_WHOLE_SIZE);
@@ -797,8 +814,9 @@ Result<void> VulkanTemporal::apply(const TemporalInputs& in) {
         {VK_NULL_HANDLE, result_.view, gen},
         {nearest_, histOut.view, own},
         {nearest_, result_.view, gen},
-        {VK_NULL_HANDLE, dlssMotion_.view, gen},
-        {VK_NULL_HANDLE, dlssDepth_.view, gen}};
+        {VK_NULL_HANDLE, upscaleMotion_.view, gen},
+        {VK_NULL_HANDLE, upscaleDepth_.view, gen},
+        {VK_NULL_HANDLE, upscaleColor_.view, gen}};
     std::array<VkWriteDescriptorSet, kBindingCount> w{};
     std::uint32_t writes = 0;
     for (std::uint32_t i = 0; i < bindings_; ++i) {
@@ -870,12 +888,12 @@ Result<void> VulkanTemporal::apply(const TemporalInputs& in) {
     }
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, layout_, 0, 1, &set, 0, nullptr);
     bool upscaled = false;
-    if (in.mode == TemporalMode::Dlss && dlss_ && ctx_.dlss->ready()) {
-        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, dlssInputs_);
+    if (byDlss || byFsr) {
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, upscaleInputs_);
         vkCmdDispatch(cmd, (sw + 7) / 8, (sh + 7) / 8, 1);
         barrier(cmd);
         const VkImageUsageFlags kept = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
-        DlssFrame f;
+        UpscaleFrame f;
         f.color = {color.image,
                    color.sampledView ? color.sampledView : color.view,
                    color.format,
@@ -884,18 +902,25 @@ Result<void> VulkanTemporal::apply(const TemporalInputs& in) {
                    color.width,
                    color.height,
                    {{static_cast<std::int32_t>(src[0]), static_cast<std::int32_t>(src[1])}, {sw, sh}}};
-        f.depth = {dlssDepth_.image, dlssDepth_.view, kDlssDepthFormat, gen, kept, sw, sh, {{0, 0}, {sw, sh}}};
-        f.motion = {dlssMotion_.image, dlssMotion_.view, kDlssMotionFormat, gen, kept, sw, sh, {{0, 0}, {sw, sh}}};
+        if (copied)
+            f.color = {upscaleColor_.image, upscaleColor_.view, kHistoryFormat, gen, kept, sw, sh, {{0, 0}, {sw, sh}}};
+        const VkRect2D drawn{{0, 0}, {sw, sh}};
+        f.depth = {upscaleDepth_.image, upscaleDepth_.view, kUpscaleDepthFormat, gen, kept, sw, sh, drawn};
+        f.motion = {upscaleMotion_.image, upscaleMotion_.view, kUpscaleMotionFormat, gen, kept, sw, sh, drawn};
         f.output = {histOut.image, histOut.view, kHistoryFormat, gen, kept, dw, dh, {{0, 0}, {dw, dh}}};
         f.jitter = in.jitter;
-        f.nearZ = kDlssNear;
+        f.nearZ = kUpscaleNear;
         f.farZ = in.sz_max;
         f.fovY = 2.0f * std::atan(1.0f / std::max(std::fabs(in.proj[1]), 1e-3f));
         f.quality = in.quality;
+        f.unitMeters = kUnitMeters;
+        const auto now = std::chrono::steady_clock::now();
+        f.milliseconds = std::chrono::duration<float, std::milli>(now - lastUpscale_).count();
+        lastUpscale_ = now;
         f.hdr = color.format == VK_FORMAT_R16G16B16A16_SFLOAT;
-        f.reset = in.reset || !dlssValid_;
+        f.reset = in.reset || !upscalerValid_;
         f.frame = static_cast<std::uint32_t>(serial);
-        upscaled = ctx_.dlss->evaluate(cmd, f);
+        upscaled = byDlss ? ctx_.dlss->evaluate(cmd, f) : ctx_.fsr->evaluate(cmd, f);
         barrier(cmd);
         vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, layout_, 0, 1, &set, 0, nullptr);
     }
@@ -931,9 +956,9 @@ Result<void> VulkanTemporal::apply(const TemporalInputs& in) {
     vkn::transition(device_, in.color, color.rest);
     vkn::endSpan(device_);
 
-    // Only a temporal frame leaves a history the next one may continue, and DLSS keeps its own.
+    // Only a temporal frame leaves a history the next one may continue, and DLSS and FSR keep their own.
     historyValid_ = shown == TemporalMode::Taa && !upscaled;
-    dlssValid_ = upscaled;
+    upscalerValid_ = upscaled;
     current_ = 1 - current_;
     return Result<void>::ok();
 }

@@ -77,14 +77,14 @@ sl::DLSSMode modeOf(int quality) {
             return sl::DLSSMode::eMaxPerformance;
         case 3:
             return sl::DLSSMode::eUltraPerformance;
-        case Dlss::kDlaa:
+        case kNativeQuality:
             return sl::DLSSMode::eDLAA;
         default:
             return sl::DLSSMode::eMaxQuality;
     }
 }
 
-sl::Resource resource(const DlssImage& i) {
+sl::Resource resource(const UpscaleImage& i) {
     sl::Resource r(sl::ResourceType::eTex2d, reinterpret_cast<void*>(i.image), nullptr, reinterpret_cast<void*>(i.view),
                    static_cast<std::uint32_t>(i.layout));
     r.width = i.width;
@@ -314,7 +314,7 @@ VkResult Dlss::present(VkQueue queue, VkPresentInfoKHR* info) {
     return r == VK_SUCCESS ? own : r;
 }
 
-bool Dlss::evaluate(VkCommandBuffer cmd, const DlssFrame& f) {
+bool Dlss::evaluate(VkCommandBuffer cmd, const UpscaleFrame& f) {
     if (!ready()) return false;
     const int errors = g_errors.load();
     auto run = [&]() -> sl::Result {
@@ -401,7 +401,7 @@ void Dlss::detach() {}
 bool Dlss::ready() const { return false; }
 const std::string& Dlss::unavailable() const { return reason_; }
 VkResult Dlss::present(VkQueue queue, VkPresentInfoKHR* info) { return vkQueuePresentKHR(queue, info); }
-bool Dlss::evaluate(VkCommandBuffer, const DlssFrame&) { return false; }
+bool Dlss::evaluate(VkCommandBuffer, const UpscaleFrame&) { return false; }
 
 }  // namespace sh::rhi
 

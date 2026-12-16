@@ -18,6 +18,7 @@
 #include "render/gpu/vertex_precision.h"
 #include "render/overlay/overlay.h"
 #include "render/post/hdr.h"
+#include "render/post/temporal.h"
 #include "render/present/present_math.h"
 #include "render/scene/scene_c.h"
 
@@ -88,7 +89,11 @@ void fill_shade(ShadeInputs& s, Renderer& r) {
     s.aniso_level = gfx.aniso_level;
     s.menu_filter = gfx.menu_filter != 0;
     s.dither = gfx.dither != 0;
-    s.deband = gfx.deband != 0;
+    // The dithering that hides banding keeps its place on the screen while the picture is shifted from frame to frame:
+    // DLSS and FSR take it for detail and weave it into the result. Their frame is in half floats, which do not band,
+    // and the HDR resolve dithers what it writes.
+    s.deband = gfx.deband != 0 && !(post::isVendorUpscaler(post::upscalerOf(post::temporal())) &&
+                                    r.targets().scene_format() == rhi::TextureFormat::RGBA16F);
     s.window_width = render::published().scene_width;
     s.foliage_edge = gfx.foliage_aa;
     s.multisampled = r.targets().samples() > 1;

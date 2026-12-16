@@ -128,6 +128,7 @@ const std::vector<PerfBenchFeature>& perf_bench_features() {
         {"taa", "upscaler", 1, 0},
         {"taau", "upscaler", 2, 1},
         {"dlss", "upscaler", 4, 2},
+        {"fsr", "upscaler", 6, 2},
         {"scale", "render_scale", 1.0f, 0.5f},
         {"model_upscaling", "model_upscaling", 1, 0},
         {"texture_upscale", "texture_upscale", 2, 0},

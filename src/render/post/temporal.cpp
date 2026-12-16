@@ -11,14 +11,22 @@ TemporalSettings& temporal() {
     return s;
 }
 
+bool isVendorUpscaler(Upscaler u) { return u >= Upscaler::Dlss && u <= Upscaler::FsrAa; }
+
+bool upscalerRuns(const TemporalSettings& s, Upscaler u) {
+    if (u == Upscaler::Dlss || u == Upscaler::Dlaa) return s.dlss;
+    if (u == Upscaler::Fsr || u == Upscaler::FsrAa) return s.fsr;
+    return true;
+}
+
 Upscaler upscalerOf(const TemporalSettings& s) {
     const auto u = static_cast<Upscaler>(std::clamp(s.upscaler, 0, kUpscalerCount - 1));
-    if (s.dlss) return u;
-    return u == Upscaler::Dlss ? Upscaler::Taau : u == Upscaler::Dlaa ? Upscaler::Taa : u;
+    if (upscalerRuns(s, u)) return u;
+    return u == Upscaler::Dlss || u == Upscaler::Fsr ? Upscaler::Taau : Upscaler::Taa;
 }
 
 float renderScale(Upscaler u, UpscaleQuality q) {
-    if (u != Upscaler::Taau && u != Upscaler::Spatial && u != Upscaler::Dlss) return 1.0f;
+    if (u != Upscaler::Taau && u != Upscaler::Spatial && u != Upscaler::Dlss && u != Upscaler::Fsr) return 1.0f;
     switch (q) {
         case UpscaleQuality::Quality:
             return 2.0f / 3.0f;

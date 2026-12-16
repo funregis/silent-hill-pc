@@ -5,7 +5,7 @@
 // queue, swapchain and memory (volk loads the API at run time, Vulkan Memory Allocator places the memory). It takes
 // the same SPIR-V as the SDL3 GPU backend, in SDL3's resource layout, so the shaders are built once for both.
 // Standard Vulkan only: core 1.1, with dynamic rendering and synchronization2 when the device has them, and KHR/EXT
-// extensions, nothing of one vendor; DLSS alone is NVIDIA's, when the player has its libraries (vk_dlss.h).
+// extensions, nothing of one vendor; DLSS and FSR are, when the player has their libraries (vk_dlss.h, vk_fsr.h).
 #pragma once
 
 #include "render/rhi/rhi.h"
@@ -33,6 +33,9 @@ struct VulkanDeviceDesc {
     // memory. A cache written by another `gameVersion` or driver is discarded.
     std::string pipelineCacheDir;
     std::string gameVersion;
+    // Open NVIDIA's and AMD's upscaler libraries when they are there. A device made only to look at the GPU leaves
+    // them alone: they may be replaced afterwards, and Streamline starts once per process.
+    bool vendorUpscalers = true;
     // Build the pipelines of the manifest in the background at start (`shader_prewarm`).
     bool pipelinePrewarm = true;
 };

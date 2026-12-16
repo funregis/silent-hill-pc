@@ -279,6 +279,7 @@ std::optional<int> quick_setup(const sh::app::CommandLine& args, const std::stri
     request.base_data = beside_exe("gamedata");
     char icons[1024];
     request.icons = PcPaths_Asset(icons, sizeof(icons), "icon");
+    request.game_dir = fs::path(request.base_data).parent_path();
     request.controller_db = beside_exe("gamecontrollerdb.txt");
     if (args.setup_script) {
         request.script = *args.setup_script;
@@ -306,8 +307,20 @@ std::optional<int> quick_setup(const sh::app::CommandLine& args, const std::stri
             break;
     }
     SH_LOG_INFO(GAME, "quick setup: %s", qs::describe(answer.hardware).c_str());
-    const qs::KeyValues values = answer.outcome == qs::Outcome::Applied ? qs::config_values(answer.choices)
-                                                                        : qs::KeyValues{{"quick_setup", "0"}};
+    for (const std::string& note : answer.notes) {
+        SH_LOG_INFO(GAME, "quick setup: %s", note.c_str());
+    }
+    qs::KeyValues values = answer.outcome == qs::Outcome::Applied ? qs::config_values(answer.choices)
+                                                                  : qs::KeyValues{{"quick_setup", "0"}};
+    if (answer.outcome == qs::Outcome::Applied && answer.choices.upscaler == qs::UpscalerChoice::Engine &&
+        sh::post::isVendorUpscaler(static_cast<sh::post::Upscaler>(sh::config::settings().upscaler))) {
+        // An earlier answer wrote DLSS or FSR over the preset; the engine's own is the preset's again.
+        sh::config::Settings preset = sh::config::settings();
+        RenderPreset_Apply(RenderPreset_FromName(answer.choices.preset.c_str()), &preset);
+        values.emplace_back("upscaler", std::to_string(preset.upscaler));
+        values.emplace_back("render_scale", std::to_string(preset.renderScale));
+        values.emplace_back("msaa", std::to_string(preset.msaaSamples));
+    }
     if (exists) {
         std::vector<const char*> keys, texts;
         for (const auto& [key, value] : values) {

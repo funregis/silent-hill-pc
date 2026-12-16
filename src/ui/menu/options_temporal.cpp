@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The Graphics rows of TAA, TAAU, DLSS, the spatial upscale and frame pacing (RENDER.md section 7.13):
+// The Graphics rows of TAA, TAAU, DLSS, FSR, the spatial upscale and frame pacing (RENDER.md section 7.13):
 // setting.upscaler, setting.upscale_quality, setting.upscale_sharpness, setting.present_mode,
 // setting.frames_in_flight and setting.present_wait. They run on the native Vulkan renderer only; elsewhere the rows
 // are locked and their help line says why.
@@ -47,12 +47,14 @@ std::string upscaler_blocked() {
 
 bool upscaler_ok() { return upscaler_blocked().empty(); }
 
-// The help key of the upscaler row: why it is locked, or why DLSS, chosen in the config, is not what runs.
+// The help key of the upscaler row: why it is locked, or why DLSS or FSR, chosen in the config, is not what runs.
 std::string upscaler_help() {
     const std::string blocked = upscaler_blocked();
     if (!blocked.empty()) return blocked;
-    const bool chosen = sh::config::settings().upscaler >= static_cast<int>(post::Upscaler::Dlss);
-    return chosen && !post::temporal().dlss ? "ui.options.upscaler.no_dlss" : "";
+    const auto chosen = static_cast<post::Upscaler>(sh::config::settings().upscaler);
+    if (post::upscalerRuns(post::temporal(), chosen)) return "";
+    const bool dlss = chosen == post::Upscaler::Dlss || chosen == post::Upscaler::Dlaa;
+    return dlss ? "ui.options.upscaler.no_dlss" : "ui.options.upscaler.no_fsr";
 }
 
 bool upscaler_on() { return upscaler_ok() && sh::config::settings().upscaler != 0; }
@@ -86,13 +88,13 @@ sh::menu::NativeSetting choice(const char* key, int* field, int post::TemporalSe
 void register_temporal_rows(sh::menu::Registry& reg) {
     sh::menu::NativeSetting up = choice("upscaler", &sh::config::settings().upscaler, &post::TemporalSettings::upscaler,
                                         {"ui.menu.off", value("taa"), value("taau"), value("spatial"), value("dlss"),
-                                         value("dlaa")},
+                                         value("dlaa"), value("fsr"), value("fsr_aa")},
                                         0, upscaler_ok);
-    // DLSS and DLAA are only stepped onto where they run.
+    // DLSS and FSR are only stepped onto where they run.
     up.step = [next = up.step](int dir) {
         next(dir);
-        while (upscaler_ok() && !post::temporal().dlss &&
-               sh::config::settings().upscaler >= static_cast<int>(post::Upscaler::Dlss))
+        while (upscaler_ok() && !post::upscalerRuns(post::temporal(),
+                                                    static_cast<post::Upscaler>(sh::config::settings().upscaler)))
             next(dir);
     };
     up.help = upscaler_help;
@@ -105,10 +107,9 @@ void register_temporal_rows(sh::menu::Registry& reg) {
                {value("quality"), value("balanced"), value("performance"), value("ultra_performance")}, 0,
                upscaler_ok));
     reg.native_visible("setting.upscale_quality", []() {
-        const int u = sh::config::settings().upscaler;
-        return upscaler_ok() &&
-               (u == static_cast<int>(post::Upscaler::Taau) || u == static_cast<int>(post::Upscaler::Spatial) ||
-                u == static_cast<int>(post::Upscaler::Dlss));
+        // The upscalers that draw the world smaller.
+        const auto u = static_cast<post::Upscaler>(sh::config::settings().upscaler);
+        return upscaler_ok() && post::renderScale(u, post::UpscaleQuality::Ultra) < 1.0f;
     });
 
     // 0.00 .. 1.00 in steps of 0.05.

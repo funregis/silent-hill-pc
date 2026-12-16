@@ -37,7 +37,8 @@ Each keeps its own license; none is covered by section 1.
 | volk `vulkan-sdk-1.4.341.0` (`d979819fd03d`) | `third_party/volk/` (built from source; the Vulkan loader is opened at run time) | MIT (`third_party/volk/LICENSE.md`) |
 | Vulkan Memory Allocator v3.3.0 (`1d8f600fd424`) | `third_party/vma/` (built from source) | MIT (`third_party/vma/LICENSE.txt`) |
 | Vulkan-Headers `vulkan-sdk-1.4.341.0` (`b5c8f996196b`) | `third_party/vulkan-headers/` (the C headers only) | Apache-2.0 (`third_party/vulkan-headers/LICENSE.md`, `LICENSES/`) |
-| NVIDIA Streamline v2.14.1 | `third_party/streamline/` (the C++ headers DLSS needs, no library: the player supplies NVIDIA's own DLLs, under NVIDIA's license, and none is part of this repository or of a package) | MIT (`third_party/streamline/license.txt`) |
+| NVIDIA Streamline v2.14.1 | `third_party/streamline/` (the C++ headers DLSS needs, no library: NVIDIA's own DLLs, under NVIDIA's license, are downloaded from NVIDIA at the player's request or put there by the player, and none is part of this repository or of a package) | MIT (`third_party/streamline/license.txt`) |
+| AMD FSR SDK v2.4.0 | `third_party/fidelityfx/` (the C headers FSR needs, no library: AMD's own DLLs are downloaded from AMD at the player's request or put there by the player, and none is part of this repository or of a package) | MIT (`third_party/fidelityfx/license.txt`) |
 | JetBrains Mono v2.304 | `third_party/fonts/jetbrains-mono/` (console and tools font) | SIL Open Font License 1.1 (`OFL.txt` beside it) |
 | Oswald, Barlow Semi Condensed | `gamedata/font/*.ttf` (draw characters the game font lacks; the free camera's help) | SIL Open Font License 1.1 (`assets/licenses/OFL.txt`) |
 | Shinonome 16-dot JIS X 0208 font | `gamedata/font/shinonome16.shbf` (Japanese glyphs, by code point) | public domain |

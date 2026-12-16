@@ -10,7 +10,7 @@ layout(std140, set = 0, binding = 0) uniform Temporal {
     vec4 u_reproj0;   // rows of the 3 x 4 matrix to the previous view space of a still point
     vec4 u_reproj1;
     vec4 u_reproj2;
-    vec4 u_params;    // x: history reset, y: sharpness, z: first frame of a history, w: -
+    vec4 u_params;    // x: history reset, y: sharpness, z: first frame of a history, w: motion drawn, or copy
 };
 
 layout(set = 0, binding = 1) uniform sampler2D t_color;

@@ -125,7 +125,7 @@ struct Settings {
     int sunShadows;       // with mapLights: the sun's shadow map
     int godRays;          // with volumetricFog: the sun scatters in the fog through its shadow map
     int particleShadows;  // falling snow and ash shade the sun and the flashlight
-    int upscaler;  // renderer = vulkan: TAA, TAAU, spatial upscale, DLSS (render/post/temporal.h)
+    int upscaler;  // renderer = vulkan: TAA, TAAU, spatial upscale, DLSS, FSR (render/post/temporal.h)
     int upscaleQuality;
     float upscaleSharpness;
     int temporalDebug;

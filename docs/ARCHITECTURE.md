@@ -21,7 +21,7 @@ i18n/  input/  audio/  media/fmv/  render/  platform/      subsystems behind int
 engine/     engine core and game hosts (engine/*/game)
 import/     image import on the first start (and the CLI tools/sh-import)
 formats/    pure readers and converters of disc and engine formats
-third_party/ lua, miniz, stb, cgltf, bcdec, imgui, volk, vma, vulkan-headers, streamline (headers), fonts; SDL3 from the system or from source
+third_party/ lua, miniz, stb, cgltf, bcdec, imgui, volk, vma, vulkan-headers, streamline (headers), fidelityfx (headers), fonts; SDL3 from the system or from source
 ```
 
 Rules:
@@ -35,7 +35,7 @@ Rules:
 
 | Directory | Contents |
 |---|---|
-| `src/engine/app` | entry point (`game_main.cpp`), quick setup (`quick_setup/`, before everything else on the first start), first start (`first_run/`: the disc import and its screen), what both screens draw with (`screen_kit/`: text from the TrueType and system fonts, the menus' widgets, layout for any window), main loop, game screen, restart, paths |
+| `src/engine/app` | entry point (`game_main.cpp`), quick setup (`quick_setup/`, before everything else on the first start; also downloads NVIDIA's and AMD's upscaler files), first start (`first_run/`: the disc import and its screen), what both screens draw with (`screen_kit/`: text from the TrueType and system fonts, the menus' widgets, layout for any window), main loop, game screen, restart, paths |
 | `src/engine/platform`, `timing`, `loop` | window, mode, vsync, events (`sh::platform`, `window.h`); VBlank clock, replay virtual time (`sh::timing`); frame and logic tick |
 | `src/engine/desktop` | the application's desktop face (`sh_desktop`): application name and id `silent-hill-pc` (X11 window class, Wayland app id — `SDL_SetAppMetadata`), window icon from `<exe>/assets/icon/app_<N>.png`, a Linux application menu entry on the user's request — `--install-desktop` / `--uninstall-desktop` write `~/.local/share/applications/silent-hill-pc.desktop` (absolute exe path, `StartupWMClass=silent-hill-pc`) and icons into `~/.local/share/icons/hicolor/<N>x<N>/apps/`; the template is `assets/linux/silent-hill-pc.desktop.in` (embedded in the exe), the same from the shell is `assets/linux/install-desktop.sh`. Whether anyone sees the windows (`video_driver.h`): `SDL_VIDEODRIVER=offscreen` or `dummy` means a headless run, and on macOS, whose SDL offscreen driver has no OpenGL, offscreen is answered by Cocoa with hidden windows. Everything about the icon is in `assets/icon/`: `master.svg` → `master.png` → sizes and `app.ico` (`generate.sh`); to replace the icon, replace `master.png` and run `generate.sh --keep-master`. Test: `tests/desktop/` |
 | `src/engine/config`, `gconfig`, `log`, `console`, `debug`, `devtools`, `crash` | `config.cfg`; game tables `gamedata/config/`; log with categories; console; debug menus; crash handler |

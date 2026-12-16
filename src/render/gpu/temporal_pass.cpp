@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// TemporalPass: TAA, TAAU, DLSS and the spatial upscale at the end of the world layer (temporal_pass.h).
+// TemporalPass: TAA, TAAU, DLSS, FSR and the spatial upscale at the end of the world layer (temporal_pass.h).
 
 #include "render/gpu/temporal_pass.h"
 
@@ -68,6 +68,12 @@ bool TemporalPass::available() {
                 SH_LOG("[GPU] DLSS available");
             else
                 SH_LOG("[GPU] DLSS unavailable: %s", why.c_str());
+            const std::string fsr = impl_->fsrUnavailable();
+            post::temporal().fsr = fsr.empty();
+            if (fsr.empty())
+                SH_LOG("[GPU] FSR available (%s)", impl_->fsrVersion().c_str());
+            else
+                SH_LOG("[GPU] FSR unavailable: %s", fsr.c_str());
         }
     }
     return impl_ != nullptr;
@@ -284,15 +290,17 @@ void TemporalPass::apply() {
     in.proj = proj_of(now_, now_.pose.h, now_.geom_ofs_x, now_.geom_ofs_y);
     in.sz_max = now_.sz_max;
     in.jitter = jittering_ ? jitter_px_ : std::array<float, 2>{0.0f, 0.0f};
-    // A whole frame between smaller ones (the first after a menu) is outside what DLSS was set up for.
-    const bool dlss = upscaler == post::Upscaler::Dlaa || (upscaler == post::Upscaler::Dlss && scaled);
+    const bool full_size = upscaler == post::Upscaler::Dlaa || upscaler == post::Upscaler::FsrAa;
+    // A whole frame between smaller ones (the first after a menu) is outside what DLSS and FSR were set up for.
+    const bool vendor = full_size || (post::isVendorUpscaler(upscaler) && scaled);
+    const bool dlss = upscaler == post::Upscaler::Dlss || upscaler == post::Upscaler::Dlaa;
     in.mode = s.debug != 0                          ? rhi::TemporalMode::Motion
               : upscaler == post::Upscaler::Spatial ? rhi::TemporalMode::Spatial
-              : dlss                                ? rhi::TemporalMode::Dlss
+              : vendor                              ? (dlss ? rhi::TemporalMode::Dlss : rhi::TemporalMode::Fsr)
                                                     : rhi::TemporalMode::Taa;
-    in.quality = upscaler == post::Upscaler::Dlaa ? post::kUpscaleQualityCount
-                                                  : std::clamp(s.quality, 0, post::kUpscaleQualityCount - 1);
-    const int mode = static_cast<int>(upscaler) * 4 + static_cast<int>(in.mode);
+    in.quality =
+        full_size ? post::kUpscaleQualityCount : std::clamp(s.quality, 0, post::kUpscaleQualityCount - 1);
+    const int mode = static_cast<int>(upscaler) * 8 + static_cast<int>(in.mode);
     const bool continuous = before_.valid && before_.frame == now_.frame - 1 && before_.first_cell == now_.first_cell &&
                             !post::cameraCut(before_.pose, now_.pose) && mode == last_mode_;
     last_mode_ = mode;
@@ -318,6 +326,7 @@ void TemporalPass::apply() {
         return;
     }
     if (in.mode == rhi::TemporalMode::Dlss) post::temporal().dlss = impl_->dlssUnavailable().empty();
+    if (in.mode == rhi::TemporalMode::Fsr) post::temporal().fsr = impl_->fsrUnavailable().empty();
     if (const rhi::TextureH result = in.fold ? impl_->result() : rhi::TextureH{})
         targets.set_world_result(result, in.sharpness, [this]() {
             if (auto r = impl_->applyResult(); !r && failures_++ < 4) SH_WARN("[GPU] %s", r.error().c_str());

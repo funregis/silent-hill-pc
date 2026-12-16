@@ -37,6 +37,20 @@ SH_TEST(temporal_dlss_falls_back) {
     SH_CHECK(near(sh::post::renderScale(Upscaler::Dlss, UpscaleQuality::Performance), 0.5f));
 }
 
+SH_TEST(temporal_fsr_falls_back) {
+    sh::post::TemporalSettings s;
+    s.dlss = true;  // one vendor's library says nothing about the other's
+    s.upscaler = static_cast<int>(Upscaler::Fsr);
+    SH_CHECK(sh::post::upscalerOf(s) == Upscaler::Taau);
+    s.upscaler = static_cast<int>(Upscaler::FsrAa);
+    SH_CHECK(sh::post::upscalerOf(s) == Upscaler::Taa);
+    s.fsr = true;
+    SH_CHECK(sh::post::upscalerOf(s) == Upscaler::FsrAa);
+    SH_CHECK(sh::post::renderScale(Upscaler::FsrAa, UpscaleQuality::Ultra) == 1.0f);
+    SH_CHECK(near(sh::post::renderScale(Upscaler::Fsr, UpscaleQuality::Ultra), 1.0f / 3.0f));
+    SH_CHECK(sh::post::isVendorUpscaler(Upscaler::Fsr) && !sh::post::isVendorUpscaler(Upscaler::Taau));
+}
+
 SH_TEST(temporal_quality_scales) {
     SH_CHECK(near(sh::post::renderScale(Upscaler::Taau, UpscaleQuality::Quality), 2.0f / 3.0f));
     SH_CHECK(near(sh::post::renderScale(Upscaler::Spatial, UpscaleQuality::Performance), 0.5f));

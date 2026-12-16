@@ -1,14 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
 // NVIDIA DLSS Super Resolution for the native Vulkan backend (RENDER.md section 7.13), through NVIDIA Streamline. The
-// game neither links nor ships NVIDIA's libraries: the player puts them beside the executable (or in its dlss/ folder)
-// and they are opened at run time. Without them, on another vendor's GPU and on every system but Windows, unavailable()
-// says why and the caller keeps its own upscaler.
+// game neither links nor ships NVIDIA's libraries: the quick setup downloads them for the player, or the player puts
+// them beside the executable (or in its dlss/ folder), and they are opened at run time. Without them, on another
+// vendor's GPU and on every system but Windows, unavailable() says why and the caller keeps its own upscaler.
 #pragma once
 
-#include <volk.h>
+#include "render/rhi/vk_upscale.h"
 
-#include <array>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -16,30 +15,8 @@
 
 namespace sh::rhi {
 
-struct DlssImage {
-    VkImage image = VK_NULL_HANDLE;
-    VkImageView view = VK_NULL_HANDLE;  // one aspect
-    VkFormat format = VK_FORMAT_UNDEFINED;
-    VkImageLayout layout = VK_IMAGE_LAYOUT_UNDEFINED;
-    VkImageUsageFlags usage = 0;
-    std::uint32_t width = 0, height = 0;
-    VkRect2D area{};  // the part of it that is read or written
-};
-
-struct DlssFrame {
-    DlssImage color, depth, motion, output;
-    std::array<float, 2> jitter{};  // where the picture was shifted to, in drawn pixels (x right, y down)
-    float nearZ = 1.0f, farZ = 1.0f, fovY = 1.0f;
-    int quality = 0;  // post::UpscaleQuality, or kDlaa
-    bool hdr = false;
-    bool reset = false;
-    std::uint32_t frame = 0;  // rises from one drawn frame to the next
-};
-
 class Dlss {
 public:
-    static constexpr int kDlaa = 4;  // the quality of a picture drawn at the output size
-
     Dlss();
     ~Dlss();
     Dlss(const Dlss&) = delete;
@@ -64,7 +41,7 @@ public:
 
     // Records the upscale. False when DLSS refused the frame: `output` is then undefined, and after a few such frames
     // ready() turns false. The command buffer's bound pipelines and descriptor sets are lost either way.
-    bool evaluate(VkCommandBuffer cmd, const DlssFrame& frame);
+    bool evaluate(VkCommandBuffer cmd, const UpscaleFrame& frame);
 
 private:
     struct Impl;

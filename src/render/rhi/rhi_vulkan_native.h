@@ -90,6 +90,7 @@ class Rendering;
 
 namespace sh::rhi {
 class Dlss;
+class Fsr;
 }
 
 namespace sh::rhi::vkn {
@@ -104,7 +105,9 @@ struct Context {
     // Passes, barriers and pipelines' attachment formats: dynamic rendering and synchronization2, or the Vulkan 1.0
     // objects and calls where the device lacks them.
     Rendering* rendering = nullptr;
-    Dlss* dlss = nullptr;  // vk_dlss.h; never null for a real device, though it may not be ready
+    // vk_dlss.h, vk_fsr.h; never null for a real device, though they may not be ready.
+    Dlss* dlss = nullptr;
+    Fsr* fsr = nullptr;
 };
 
 struct Image {

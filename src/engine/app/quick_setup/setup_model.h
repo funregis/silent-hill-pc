@@ -28,6 +28,7 @@ struct Hardware {
     bool vulkan = false;       // a Vulkan device the game's Vulkan renderer accepts
     std::string vulkan_error;  // why not, when it is not
     std::string gpu_name;      // the Vulkan device's name
+    std::uint32_t vendor_id = 0;  // its PCI vendor
     GpuKind kind = GpuKind::None;
     std::uint64_t vram_bytes = 0;  // device-local memory; 0 = unknown
     bool ray_tracing = false;      // the device runs what the ray-traced effects need
@@ -50,6 +51,7 @@ enum class Availability {
     Available,
     NoVulkan,      // Vulkan: no usable device
     NoRayTracing,  // a ray-traced preset: the renderer or the GPU traces no rays
+    NoRtxCard,     // DLSS: not a GeForce RTX or its professional sister
 };
 
 Availability renderer_availability(const Hardware& hw, Renderer renderer);
@@ -63,6 +65,17 @@ Renderer recommend_renderer(const Hardware& hw);
 // discrete one high, ultra from 6 GiB of video memory, ultra_rtx from 8 GiB when it traces rays. A preset the table
 // lacks or the hardware cannot run gives the nearest lighter one. Empty only for an empty table.
 std::string recommend_preset(const Hardware& hw, Renderer renderer, std::span<const Preset> presets);
+
+// Who rebuilds the full picture from a smaller one: the engine as the preset says, or a GPU vendor's library, whose
+// files the player downloads (vendor_files.h).
+enum class UpscalerChoice { Engine, Dlss, Fsr };
+constexpr int kUpscalerChoices = 3;
+
+Availability upscaler_availability(const Hardware& hw, UpscalerChoice choice);
+
+// DLSS on an RTX card, FSR on a Radeon; the engine's own elsewhere and for the original preset, which keeps the
+// console's picture.
+UpscalerChoice recommend_upscaler(const Hardware& hw, std::string_view preset);
 
 // config.cfg's fullscreen values.
 enum class WindowMode : int { Windowed = 0, Fullscreen = 1, Borderless = 2 };
@@ -85,6 +98,7 @@ struct Choices {
     std::string language;  // a text directory's code ("en", "ru", ...)
     Renderer renderer = Renderer::Gl;
     std::string preset;
+    UpscalerChoice upscaler = UpscalerChoice::Engine;
     Resolution resolution{1024, 768};
     WindowMode window_mode = WindowMode::Windowed;
 };

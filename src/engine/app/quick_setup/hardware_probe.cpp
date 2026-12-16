@@ -48,6 +48,7 @@ void probe_gl(Hardware& hw) {
 void probe_vulkan(Hardware& hw) {
     sh::rhi::VulkanDeviceDesc desc;
     desc.surfaceless = true;
+    desc.vendorUpscalers = false;
     auto device = sh::rhi::createVulkanDevice(desc);
     if (!device) {
         hw.vulkan_error = device.error();
@@ -56,6 +57,7 @@ void probe_vulkan(Hardware& hw) {
     if (const sh::rhi::VulkanCaps* caps = sh::rhi::vulkanCaps(*device.value())) {
         hw.vulkan = true;
         hw.gpu_name = caps->deviceName;
+        hw.vendor_id = caps->vendorId;
         hw.kind = gpu_kind_from_vulkan_type(caps->deviceType);
         hw.vram_bytes = caps->deviceLocalBytes;
         hw.ray_tracing = caps->rayTracingEnabled;

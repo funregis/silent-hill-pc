@@ -28,7 +28,7 @@ struct TemporalVertex {
 };
 static_assert(sizeof(TemporalVertex) == 48);
 
-enum class TemporalMode : int { Taa = 0, Spatial = 1, Motion = 2, Dlss = 3 };
+enum class TemporalMode : int { Taa = 0, Spatial = 1, Motion = 2, Dlss = 3, Fsr = 4 };
 
 struct TemporalInputs {
     TextureH color;  // the scene target
@@ -42,7 +42,7 @@ struct TemporalInputs {
     float sz_max = 65535;               // window depth 1 is this view depth
     std::array<float, 12> reproject{};  // rows of a 3 x 4 matrix: previous view position of a still point
     TemporalMode mode = TemporalMode::Taa;
-    int quality = 0;                          // DLSS: post::UpscaleQuality, or Dlss::kDlaa (vk_dlss.h)
+    int quality = 0;                          // DLSS: post::UpscaleQuality, or kNativeQuality (vk_upscale.h)
     bool reset = false;                       // the history does not belong to this picture
     float sharpness = 0.0f;                   // 0..1
     std::span<const TemporalVertex> dynamic;  // triangle list
@@ -59,8 +59,10 @@ public:
     virtual Result<void> apply(const TemporalInputs& in) = 0;
     // Drops the history (the next apply starts from its own frame).
     virtual void reset() = 0;
-    // Empty while TemporalMode::Dlss runs DLSS; else why it runs the TAAU resolve instead.
+    // Empty while TemporalMode::Dlss runs DLSS (TemporalMode::Fsr: FSR); else why it runs the TAAU resolve instead.
     virtual std::string dlssUnavailable() const = 0;
+    virtual std::string fsrUnavailable() const = 0;
+    virtual std::string fsrVersion() const = 0;  // vk_fsr.h
     // After an apply with `fold`: the result as a sampled RHI texture (RGBA16F at `dst`'s size, colour in rgb), and
     // the pass that draws it over `dst` of the scene target as the apply would have (sharpened by `sharpness`),
     // for a frame whose resolve does not read it there. Until the next apply; applyResult() at most once.

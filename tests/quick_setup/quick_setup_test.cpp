@@ -3,9 +3,16 @@
 
 #include "engine/app/quick_setup/setup_model.h"
 #include "engine/app/quick_setup/setup_text.h"
+#include "engine/app/quick_setup/vendor_files.h"
 #include "framework/sh_test.h"
+#include "import/sha256.h"
+#include "miniz/include/miniz.h"
 
+#include <algorithm>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -156,6 +163,114 @@ SH_TEST(quick_setup_config_lines) {
     SH_CHECK(text.front() == '#');
 }
 
+SH_TEST(quick_setup_upscaler_follows_the_card) {
+    Hardware hw = discrete(8 * kGiB, true);
+    hw.vendor_id = 0x10DE;
+    hw.gpu_name = "NVIDIA GeForce RTX 4090";
+    SH_CHECK(recommend_upscaler(hw, "ultra") == UpscalerChoice::Dlss);
+    SH_CHECK(recommend_upscaler(hw, "original") == UpscalerChoice::Engine);
+    SH_CHECK(upscaler_availability(hw, UpscalerChoice::Fsr) == Availability::Available);
+    // A GTX card traces rays in software, yet has no DLSS.
+    hw.gpu_name = "NVIDIA GeForce GTX 1660";
+    SH_CHECK(upscaler_availability(hw, UpscalerChoice::Dlss) == Availability::NoRtxCard);
+    SH_CHECK(recommend_upscaler(hw, "ultra") == UpscalerChoice::Engine);
+    hw.vendor_id = 0x1002;
+    hw.gpu_name = "AMD Radeon RX 9070 XT";
+    SH_CHECK(recommend_upscaler(hw, "high") == UpscalerChoice::Fsr);
+    SH_CHECK(upscaler_availability(hw, UpscalerChoice::Dlss) == Availability::NoRtxCard);
+    SH_CHECK(upscaler_availability(Hardware{}, UpscalerChoice::Fsr) == Availability::NoVulkan);
+}
+
+SH_TEST(quick_setup_upscaler_config_lines) {
+    const auto value = [](const Choices& c, const std::string& key) {
+        for (const auto& [k, v] : config_values(c))
+            if (k == key) return v;
+        return std::string("-");
+    };
+    Choices c;
+    c.renderer = Renderer::Vulkan;
+    c.preset = "ultra";
+    SH_CHECK(value(c, "upscaler") == "-" && value(c, "msaa") == "-");
+    c.upscaler = UpscalerChoice::Dlss;
+    SH_CHECK(value(c, "upscaler") == "4" && value(c, "msaa") == "0" && value(c, "render_scale") == "1.0");
+    c.upscaler = UpscalerChoice::Fsr;
+    SH_CHECK(value(c, "upscaler") == "6" && value(c, "upscale_quality") == "0");
+    c.renderer = Renderer::Gl;  // gone back and changed: no upscaler there
+    SH_CHECK(value(c, "upscaler") == "-");
+}
+
+SH_TEST(quick_setup_vendor_packs) {
+    for (const VendorPack* pack : {&dlss_pack(), &fsr_pack()}) {
+        SH_CHECK(!pack->files.empty());
+        for (const VendorFile& f : pack->files) {
+            SH_CHECK(f.url.starts_with("https://") && f.size > 0 && f.sha256.size() == 64);
+            SH_CHECK(f.packed == 0 || f.offset > 0);
+            SH_CHECK(f.name.find_first_of("/\\:") == std::string_view::npos);
+        }
+        // A licence comes with every pack.
+        SH_CHECK(std::any_of(pack->files.begin(), pack->files.end(), [](const VendorFile& f) { return !f.library; }));
+    }
+}
+
+SH_TEST(quick_setup_install_checks_before_it_writes) {
+    namespace fs = std::filesystem;
+    const fs::path game = fs::temp_directory_path() / "sh_vendor_files_test";
+    fs::remove_all(game);
+    fs::create_directories(game);
+
+    const std::string library(5000, 'L'), text = "licence";
+    std::string packed(library.size() + 64, '\0');
+    packed.resize(tdefl_compress_mem_to_mem(packed.data(), packed.size(), library.data(), library.size(), 128));
+    const std::string archive = "head" + packed + "tail";
+    const std::string library_sum = sh::import::sha256_hex(library.data(), library.size());
+    const std::string text_sum = sh::import::sha256_hex(text.data(), text.size());
+    VendorFile files[] = {{"a.dll", "https://x/zip", 4, packed.size(), library.size(), library_sum, true},
+                          {"a.txt", "https://x/txt", 0, 0, text.size(), text_sum, false}};
+    const VendorPack pack{"X", "x", files};
+
+    struct FakeHttp final : RangeHttp {
+        std::map<std::string, std::string> pages;
+        std::string get(const std::string& url, std::uint64_t first, std::uint64_t count, bool whole,
+                        const Sink& sink) override {
+            const std::string body =
+                whole ? pages[url] : pages[url].substr(std::size_t(first), std::size_t(count));
+            if (body.empty()) return "HTTP status 404";
+            // In two pieces, as a network gives it.
+            const auto* data = reinterpret_cast<const std::uint8_t*>(body.data());
+            const std::size_t half = body.size() / 2;
+            return sink(data, half) && sink(data + half, body.size() - half) ? "" : "stopped";
+        }
+        void cancel() override {}
+    } http;
+    http.pages = {{"https://x/zip", archive}, {"https://x/txt", text}};
+    std::atomic<std::uint64_t> received{0};
+    std::atomic<bool> stop{false};
+
+    // The second file is wrong, so the first is not put in place either, and no folder stays behind.
+    http.pages["https://x/txt"] = "LICENCE";
+    SH_CHECK(install_pack(pack, game, http, received, stop).error == InstallError::Damaged);
+    SH_CHECK(!pack_installed(pack, game) && !fs::exists(game / "x"));
+    http.pages["https://x/txt"] = "licence and more";
+    SH_CHECK(install_pack(pack, game, http, received, stop).error == InstallError::Damaged);
+    http.pages["https://x/txt"] = "lic";
+    SH_CHECK(install_pack(pack, game, http, received, stop).error == InstallError::Network);
+    http.pages.erase("https://x/txt");
+    SH_CHECK(install_pack(pack, game, http, received, stop).error == InstallError::Network);
+    http.pages["https://x/txt"] = text;
+    stop = true;
+    SH_CHECK(install_pack(pack, game, http, received, stop).error == InstallError::Cancelled);
+    stop = false;
+
+    received = 0;
+    SH_CHECK(install_pack(pack, game, http, received, stop).error == InstallError::None);
+    SH_CHECK(pack_installed(pack, game) && received == pack.transfer());
+    std::ifstream in(game / "x" / "a.dll", std::ios::binary);
+    SH_CHECK(std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>()) == library);
+    in.close();
+    SH_CHECK(fs::exists(game / "x" / "a.txt") && !fs::exists(game / "x" / "a.dll.part"));
+    fs::remove_all(game);
+}
+
 SH_TEST(quick_setup_when_it_shows) {
     SH_CHECK(should_show({false, false, 0, false}));  // no config.cfg: the first start
     SH_CHECK(should_show({false, true, 1, false}));   // the shipped config, or Options asked for it
@@ -195,6 +310,8 @@ SH_TEST(quick_setup_strings_in_every_language) {
         s.load(text, code);
         SH_CHECK(s.get("ui.setup.title") != en.get("ui.setup.title"));
         SH_CHECK(s.get("ui.setup.apply") != en.get("ui.setup.apply"));
+        SH_CHECK(s.get("ui.setup.download.retry") != en.get("ui.setup.download.retry"));
+        SH_CHECK(s.get("ui.setup.download").find("{1}") != std::string::npos);
     }
     SH_CHECK(fill("{0}-{1}-{2}-{9}", {"a", "b"}) == "a-b-{2}-{9}");
 }

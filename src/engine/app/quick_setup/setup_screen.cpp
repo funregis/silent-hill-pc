@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The quick setup's window: four steps (language, renderer, graphics preset, display) drawn in the look of the
-// game's menus (bullets, the gold underline, value arrows and the dark edge bands of gamedata/menu/menu_style.json)
-// on a 640x480 canvas scaled to the window, text rasterised at the window's own size. Keyboard, mouse and game
-// controllers all drive it.
+// The quick setup's window: its steps (language, renderer, graphics preset, with Vulkan on Windows the upscaler and the
+// download of its files, display) drawn in the look of the game's menus (bullets, the gold underline, value arrows and
+// the dark edge bands of gamedata/menu/menu_style.json) on a 640x480 canvas scaled to the window, text rasterised at
+// the window's own size. Keyboard, mouse and game controllers all drive it.
 #include "engine/app/quick_setup/hardware_probe.h"
 #include "engine/app/quick_setup/quick_setup.h"
 #include "engine/app/quick_setup/setup_text.h"
+#include "engine/app/quick_setup/vendor_files.h"
 
 #include "engine/app/screen_kit/painter.h"
 #include "engine/desktop/video_driver.h"
@@ -48,8 +49,11 @@ using sh::screen_kit::Rect;
 using sh::screen_kit::Rgb;
 using sh::screen_kit::TextFace;
 
-enum class Step { Language, Renderer, Preset, Display };
-constexpr int kStepCount = 4;
+enum class Step { Language, Renderer, Preset, Upscaler, Display };
+constexpr int kStepCount = 5;
+
+constexpr std::array<const char*, kUpscalerChoices> kUpscalerKeys = {
+    "ui.setup.upscaler.engine", "ui.setup.upscaler.dlss", "ui.setup.upscaler.fsr"};
 
 struct Row {
     std::string label;
@@ -57,6 +61,8 @@ struct Row {
     std::string note;    // right column: "recommended" or why the row cannot be chosen
     bool note_gold = false;
     bool enabled = true;
+    bool button = false;     // an action under the choices, not one of them
+    float progress = -1.0f;  // 0..1: a bar under the label
     // The label's own language (the language list names each language in itself); no families: the interface's.
     TextFace face;
 };
@@ -66,6 +72,7 @@ public:
     Screen(const Request& request, Hardware hw);
     ~Screen();
     Outcome run(Choices& out);
+    std::vector<std::string> take_notes() { return std::move(notes_); }
 
 private:
     bool open_window();
@@ -84,6 +91,14 @@ private:
     void back(bool& done, Outcome& outcome);
     void choose_row(int row);
     void next(bool& done, Outcome& outcome);
+    // The steps in order: Upscaler only where its files are for, and a renderer that runs them.
+    std::vector<Step> steps() const;
+    void step_by(int dir);
+    const VendorPack* chosen_pack() const;
+    bool pack_ready() const { return chosen_pack() == nullptr || pack_installed(*chosen_pack(), request_.game_dir); }
+    Row download_row() const;
+    void toggle_download();
+    void watch_download();
     void pointer(float x, float y, bool click, bool& done, Outcome& outcome);
 
     // The pixel box of a canvas box (mirrored in a right-to-left language).
@@ -121,6 +136,13 @@ private:
     std::size_t language_ = 0;
     Renderer renderer_choice_ = Renderer::Gl;
     std::size_t preset_ = 0;
+    UpscalerChoice upscaler_ = UpscalerChoice::Engine;
+    Download download_;
+    bool was_running_ = false;
+    bool download_offered_ = false;  // Next led to the download once; the second time it goes on without it
+    const VendorPack* failed_ = nullptr;
+    InstallError failure_ = InstallError::None;
+    std::vector<std::string> notes_;
     std::vector<Resolution> resolutions_;
     std::size_t resolution_ = 0;
     Resolution desktop_{};
@@ -175,6 +197,7 @@ Screen::Screen(const Request& request, Hardware hw)
     const std::string preset = recommend_preset(hw_, renderer_choice_, request_.presets);
     for (std::size_t i = 0; i < request_.presets.size(); ++i)
         if (request_.presets[i].name == preset) preset_ = i;
+    upscaler_ = recommend_upscaler(hw_, preset);
 }
 
 Screen::~Screen() {
@@ -294,6 +317,29 @@ void Screen::build_rows() {
             }
             break;
         }
+        case Step::Upscaler: {
+            const std::string_view preset =
+                request_.presets.empty() ? std::string_view() : request_.presets[preset_].name;
+            for (int i = 0; i < kUpscalerChoices; ++i) {
+                const auto choice = static_cast<UpscalerChoice>(i);
+                const std::string key = kUpscalerKeys[static_cast<std::size_t>(i)];
+                Row row;
+                row.label = strings_.get(key);
+                row.detail = strings_.get(key + ".help");
+                const Availability a = upscaler_availability(hw_, choice);
+                row.enabled = a == Availability::Available;
+                if (!row.enabled) {
+                    row.note = strings_.get(a == Availability::NoRtxCard ? "ui.setup.reason.needs_rtx"
+                                                                         : "ui.setup.reason.needs_vulkan");
+                } else if (choice == recommend_upscaler(hw_, preset)) {
+                    row.note = strings_.get("ui.setup.recommended");
+                    row.note_gold = true;
+                }
+                rows_.push_back(std::move(row));
+            }
+            if (chosen_pack() != nullptr) rows_.push_back(download_row());
+            break;
+        }
         case Step::Display: {
             Row res;
             res.label = strings_.get("ui.setup.resolution");
@@ -314,15 +360,103 @@ int Screen::chosen_row() const {
             return renderer_choice_ == Renderer::Vulkan ? 1 : 0;
         case Step::Preset:
             return static_cast<int>(preset_);
+        case Step::Upscaler:
+            return static_cast<int>(upscaler_);
         case Step::Display:
             return -1;
     }
     return -1;
 }
 
+std::vector<Step> Screen::steps() const {
+    std::vector<Step> out = {Step::Language, Step::Renderer, Step::Preset};
+    if (vendor_packs_offered() && renderer_choice_ == Renderer::Vulkan) out.push_back(Step::Upscaler);
+    out.push_back(Step::Display);
+    return out;
+}
+
+void Screen::step_by(int dir) {
+    const std::vector<Step> all = steps();
+    const auto at = std::find(all.begin(), all.end(), step_);
+    const int index = static_cast<int>(at - all.begin()) + dir;
+    if (index >= 0 && index < static_cast<int>(all.size())) step_ = all[static_cast<std::size_t>(index)];
+}
+
+const VendorPack* Screen::chosen_pack() const {
+    switch (upscaler_) {
+        case UpscalerChoice::Dlss:
+            return &dlss_pack();
+        case UpscalerChoice::Fsr:
+            return &fsr_pack();
+        case UpscalerChoice::Engine:
+            break;
+    }
+    return nullptr;
+}
+
+Row Screen::download_row() const {
+    const VendorPack& pack = *chosen_pack();
+    Row row;
+    row.button = true;
+    if (download_.running()) {
+        row.progress = static_cast<float>(download_.percent()) / 100.0f;
+        row.label = strings_.format("ui.setup.download.running", {std::to_string(download_.percent())});
+        row.detail = strings_.get("ui.setup.download.cancel");
+    } else if (pack_ready()) {
+        row.label = strings_.format("ui.setup.download.done", {pack.vendor});
+        row.enabled = false;
+        row.note_gold = true;
+    } else {
+        // Rounded up, in the megabytes a download page counts.
+        const std::string size = std::to_string((pack.transfer() + 999999) / 1000000);
+        row.label = strings_.format("ui.setup.download", {pack.vendor, size});
+        row.detail = strings_.format("ui.setup.download.help", {pack.vendor});
+        if (failed_ == &pack && failure_ != InstallError::None && failure_ != InstallError::Cancelled) {
+            row.label = strings_.get("ui.setup.download.retry");
+            row.detail = strings_.get(failure_ == InstallError::Network   ? "ui.setup.download.error.network"
+                                      : failure_ == InstallError::Damaged ? "ui.setup.download.error.damaged"
+                                                                          : "ui.setup.download.error.write");
+        }
+    }
+    return row;
+}
+
+void Screen::toggle_download() {
+    const VendorPack* pack = chosen_pack();
+    if (pack == nullptr) return;
+    if (download_.running()) {
+        download_.cancel();
+    } else if (!pack_ready()) {
+        failed_ = nullptr;
+        notes_.push_back("downloading " + std::string(pack->vendor) + "'s files to " +
+                         (request_.game_dir / pack->folder).string());
+        download_.start(*pack, request_.game_dir);
+        was_running_ = true;
+    }
+    watch_download();
+}
+
+// Once a frame: notes the end of a download and keeps its row current.
+void Screen::watch_download() {
+    const bool running = download_.running();
+    if (was_running_ && !running) {
+        const InstallResult r = download_.result();
+        failed_ = r.error == InstallError::None ? nullptr : download_.pack();
+        failure_ = r.error;
+        notes_.push_back(r.error == InstallError::None ? "downloaded and checked" : "download: " + r.detail);
+        // The row under the focus is gone as a choice: on to Next.
+        if (step_ == Step::Upscaler && r.error == InstallError::None && focus_ == kUpscalerChoices) {
+            build_rows();
+            focus_ = focus_next();
+        }
+    }
+    if (step_ == Step::Upscaler && (running || was_running_)) build_rows();
+    was_running_ = running;
+}
+
 float Screen::row_pitch() const {
     const float n = static_cast<float>(std::max(1, row_count()));
-    const bool two_lines = step_ == Step::Renderer || step_ == Step::Preset;
+    const bool two_lines = step_ == Step::Renderer || step_ == Step::Preset || step_ == Step::Upscaler;
     return std::min(two_lines ? 40.0f : 26.0f, (kListBottom - kListTop) / n);
 }
 
@@ -349,16 +483,19 @@ void Screen::draw() {
     const Rgb white = colors::kWhite, gold = colors::kGold, grey = colors::kGrey, dark = colors::kDark;
     draw_text(strings_.get("ui.setup.title"), kCanvasW / 2, 30, 26, white, Align::Center, 560);
     static constexpr std::array<const char*, kStepCount> kStepKeys = {"ui.setup.language", "ui.setup.renderer",
-                                                                      "ui.setup.preset", "ui.setup.display"};
+                                                                      "ui.setup.preset", "ui.setup.upscaler",
+                                                                      "ui.setup.display"};
     const int step = static_cast<int>(step_);
+    const std::vector<Step> all = steps();
+    const auto number = std::find(all.begin(), all.end(), step_) - all.begin() + 1;
     const std::string heading =
-        strings_.format("ui.setup.step", {std::to_string(step + 1), std::to_string(kStepCount),
+        strings_.format("ui.setup.step", {std::to_string(number), std::to_string(all.size()),
                                           strings_.get(kStepKeys[static_cast<std::size_t>(step)])});
     draw_text(heading, kCanvasW / 2, 64, 16, gold, Align::Center, 560);
 
     // What was detected, where it decides.
     std::string info;
-    if (step_ == Step::Renderer || step_ == Step::Preset) {
+    if (step_ == Step::Renderer || step_ == Step::Preset || step_ == Step::Upscaler) {
         std::string gpu;
         if (hw_.vulkan) {
             gpu = hw_.gpu_name;
@@ -384,14 +521,23 @@ void Screen::draw() {
         const float label_y = two ? y - pitch * 0.18f : y;
         const float size = std::min(17.0f, pitch * (two ? 0.42f : 0.62f));
         const bool is_chosen = i == chosen;
-        const Rgb color = !row.enabled ? dark : (is_chosen || step_ == Step::Display) ? white : grey;
-        if (step_ != Step::Display) paint_.bullet(kBulletX, label_y, is_chosen && row.enabled);
+        const Rgb color = row.button                                       ? gold
+                          : !row.enabled                                   ? dark
+                          : (is_chosen || step_ == Step::Display)          ? white
+                                                                           : grey;
+        if (step_ != Step::Display && !row.button) paint_.bullet(kBulletX, label_y, is_chosen && row.enabled);
         const float label_w =
-            draw_text(row.label, kLabelX, label_y, size, color, Align::Left, step_ == Step::Display ? 220 : 300, &row);
+            draw_text(row.label, kLabelX, label_y, size, color, Align::Left,
+                      step_ == Step::Display ? 220.0f : row.button ? kRightX - kLabelX : 300.0f, &row);
         if (i == focus_) paint_.underline(kLabelX, kLabelX + std::max(label_w, 120.0f) + 6.0f, label_y + size * 0.62f);
         if (two)
             draw_text(row.detail, kLabelX, y + pitch * 0.24f, std::min(11.0f, pitch * 0.3f),
                       row.enabled ? Rgb{170, 170, 170} : dark, Align::Left, kRightX - kLabelX);
+        if (row.progress >= 0.0f) {
+            const float top = y + pitch * 0.46f;
+            paint_.fill(box(kLabelX, top, kRightX, top + 3.0f), {60, 60, 60});
+            paint_.fill(box(kLabelX, top, kLabelX + (kRightX - kLabelX) * row.progress, top + 3.0f), gold);
+        }
         if (!row.note.empty())
             draw_text(row.note, kRightX, label_y, std::min(12.0f, size * 0.8f), row.note_gold ? gold : dark,
                       Align::Right, 170);
@@ -408,7 +554,8 @@ void Screen::draw() {
 
     // The step's help, wrapped over the width.
     static constexpr std::array<const char*, kStepCount> kHelpKeys = {
-        "ui.setup.language.help", "ui.setup.renderer.help", "ui.setup.preset.help", "ui.setup.display.help"};
+        "ui.setup.language.help", "ui.setup.renderer.help", "ui.setup.preset.help", "ui.setup.upscaler.help",
+        "ui.setup.display.help"};
     const std::vector<std::string> help =
         paint_.wrap(strings_.get(kHelpKeys[static_cast<std::size_t>(step)]), 12, 540);
     float hy = 392.0f - static_cast<float>(std::max<std::size_t>(help.size(), 1) - 1) * 7.0f;
@@ -465,11 +612,23 @@ void Screen::choose_row(int row) {
                 const std::string p = recommend_preset(hw_, r, request_.presets);
                 for (std::size_t i = 0; i < request_.presets.size(); ++i)
                     if (request_.presets[i].name == p) preset_ = i;
+                upscaler_ = recommend_upscaler(hw_, p);
             }
             break;
         }
         case Step::Preset:
-            preset_ = static_cast<std::size_t>(row);
+            if (static_cast<std::size_t>(row) != preset_) {
+                preset_ = static_cast<std::size_t>(row);
+                upscaler_ = recommend_upscaler(hw_, request_.presets[preset_].name);
+            }
+            break;
+        case Step::Upscaler:
+            // The files on their way are those of the choice on the screen.
+            if (row < kUpscalerChoices && static_cast<UpscalerChoice>(row) != upscaler_ && !download_.running()) {
+                upscaler_ = static_cast<UpscalerChoice>(row);
+                download_offered_ = false;
+                build_rows();
+            }
             break;
         case Step::Display:
             break;
@@ -494,7 +653,12 @@ void Screen::next(bool& done, Outcome& outcome) {
         outcome = Outcome::Applied;
         return;
     }
-    step_ = static_cast<Step>(static_cast<int>(step_) + 1);
+    if (step_ == Step::Upscaler && (download_.running() || (!pack_ready() && !download_offered_))) {
+        download_offered_ = true;
+        focus_ = kUpscalerChoices;
+        return;
+    }
+    step_by(1);
     build_rows();
     focus_ = step_ == Step::Display ? 0 : std::max(0, chosen_row());
 }
@@ -505,7 +669,8 @@ void Screen::back(bool& done, Outcome& outcome) {
         outcome = Outcome::Skipped;
         return;
     }
-    step_ = static_cast<Step>(static_cast<int>(step_) - 1);
+    if (download_.running()) toggle_download();
+    step_by(-1);
     build_rows();
     focus_ = std::max(0, chosen_row());
 }
@@ -513,6 +678,8 @@ void Screen::back(bool& done, Outcome& outcome) {
 void Screen::activate(bool& done, Outcome& outcome) {
     if (focus_ == focus_back()) {
         back(done, outcome);
+    } else if (step_ == Step::Upscaler && focus_ == kUpscalerChoices && focus_ < row_count()) {
+        toggle_download();
     } else if (step_ == Step::Display && focus_ < row_count()) {
         // Enter on a value row moves on, so the keyboard reaches Apply without the arrows.
         focus_ = focus_ + 1 < row_count() ? focus_ + 1 : focus_next();
@@ -537,7 +704,10 @@ void Screen::pointer(float x, float y, bool click, bool& done, Outcome& outcome)
         if (box(kBulletX - 10, ry - pitch * 0.5f, kRightX, ry + pitch * 0.5f).contains(x, y)) {
             if (!rows_[static_cast<std::size_t>(i)].enabled) return;
             focus_ = i;
-            if (click && step_ != Step::Display) choose_row(i);
+            if (click && rows_[static_cast<std::size_t>(i)].button)
+                toggle_download();
+            else if (click && step_ != Step::Display)
+                choose_row(i);
             if (click && step_ == Step::Display) step_value(1);
             return;
         }
@@ -665,6 +835,7 @@ Outcome Screen::run(Choices& out) {
     bool done = false;
     Outcome outcome = Outcome::Quit;
     while (!done) {
+        watch_download();
         draw();
         present();
         SDL_Event e;
@@ -679,7 +850,7 @@ Outcome Screen::run(Choices& out) {
                 done = true;
                 outcome = Outcome::Quit;
             }
-        } else if (SDL_WaitEventTimeout(&e, 250)) {
+        } else if (SDL_WaitEventTimeout(&e, download_.running() ? 60 : 250)) {
             handle(e, done, outcome);
             while (!done && SDL_PollEvent(&e)) handle(e, done, outcome);
         }
@@ -687,6 +858,7 @@ Outcome Screen::run(Choices& out) {
     out.language = languages_[language_].code;
     out.renderer = renderer_choice_;
     out.preset = request_.presets.empty() ? std::string() : request_.presets[preset_].name;
+    out.upscaler = upscaler_;
     out.resolution = resolutions_.empty() ? request_.window : resolutions_[resolution_];
     out.window_mode = kModes[static_cast<std::size_t>(window_mode_)];
     return outcome;
@@ -718,8 +890,9 @@ void Screen::save_shot(const std::string& file) {
 }
 
 // The script's verbs: lang <code>, renderer gl|vulkan, preset <name>, resolution <w>x<h>,
-// mode windowed|borderless|fullscreen, step 1..4, key up|down|left|right|enter|back|tab, size <w>x<h> (the window),
-// shot <file.bmp>, apply, skip, quit. A choice goes to its step first, as a player would.
+// mode windowed|borderless|fullscreen, upscaler engine|dlss|fsr, download [start] (of the chosen upscaler's files;
+// waits for its end unless it only starts it), step <number>, key up|down|left|right|enter|back|tab, size <w>x<h> (the
+// window), shot <file.bmp>, apply, skip, quit. A choice goes to its step first, as a player would.
 void Screen::run_command(const ScriptCommand& c, bool& done, Outcome& outcome) {
     const auto fail = [&](const char* why) {
         std::fprintf(stderr, "quick setup script: %s %s: %s\n", c.verb.c_str(), c.arg.c_str(), why);
@@ -746,6 +919,17 @@ void Screen::run_command(const ScriptCommand& c, bool& done, Outcome& outcome) {
         for (std::size_t i = 0; i < request_.presets.size(); ++i)
             if (request_.presets[i].name == c.arg) row = static_cast<int>(i);
         pick(Step::Preset, row);
+    } else if (c.verb == "upscaler") {
+        const std::vector<Step> all = steps();
+        if (std::find(all.begin(), all.end(), Step::Upscaler) == all.end()) return fail("only with Vulkan on Windows");
+        pick(Step::Upscaler, c.arg == "engine" ? 0 : c.arg == "dlss" ? 1 : c.arg == "fsr" ? 2 : -1);
+    } else if (c.verb == "download") {
+        if (step_ != Step::Upscaler || chosen_pack() == nullptr) return fail("no upscaler with files is chosen");
+        focus_ = kUpscalerChoices;
+        if (!download_.running()) toggle_download();
+        while (c.arg != "start" && download_.running()) SDL_Delay(20);
+        watch_download();
+        for (const std::string& note : notes_) std::fprintf(stderr, "quick setup script: %s\n", note.c_str());
     } else if (c.verb == "resolution") {
         go_to(Step::Display);
         int w = 0, h = 0;
@@ -763,8 +947,9 @@ void Screen::run_command(const ScriptCommand& c, bool& done, Outcome& outcome) {
         focus_ = 1;
     } else if (c.verb == "step") {
         const int n = std::atoi(c.arg.c_str());
-        if (n < 1 || n > kStepCount) return fail("1 to 4");
-        go_to(static_cast<Step>(n - 1));
+        const std::vector<Step> all = steps();
+        if (n < 1 || n > static_cast<int>(all.size())) return fail("no such step");
+        go_to(all[static_cast<std::size_t>(n - 1)]);
     } else if (c.verb == "key") {
         if (c.arg == "up")
             move_focus(-1);
@@ -820,6 +1005,7 @@ Answer run(const Request& request) {
     {
         Screen screen(request, result.hardware);
         result.outcome = screen.run(result.choices);
+        result.notes = screen.take_notes();
     }
     if (pads) SDL_QuitSubSystem(SDL_INIT_GAMEPAD);
     SDL_QuitSubSystem(SDL_INIT_VIDEO);

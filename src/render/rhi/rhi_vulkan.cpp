@@ -9,6 +9,7 @@
 #include "render/rhi/pipeline_store.h"
 #include "render/rhi/shader_overrides.h"
 #include "render/rhi/vk_dlss.h"
+#include "render/rhi/vk_fsr.h"
 #include "render/rhi/vk_pipeline_warm.h"
 #include "render/rhi/vk_rendering.h"
 
@@ -709,6 +710,7 @@ private:
     bool memoryBudget_ = false;
     bool rayTracing_ = false;
     Dlss dlss_;
+    Fsr fsr_;
     std::vector<VkExtensionProperties> deviceExtensions_;
     VkFormat depthFormat_ = VK_FORMAT_D24_UNORM_S8_UINT;
     VkDeviceSize uboAlign_ = 256;
@@ -978,6 +980,7 @@ VulkanDevice::~VulkanDevice() {
     if (allocator_) vmaDestroyAllocator(allocator_);
     passApi_.destroy();
     dlss_.detach();
+    fsr_.detach();
     vkDestroyDevice(device_, nullptr);
     if (surface_) vkDestroySurfaceKHR(instance_, surface_, nullptr);
     if (messenger_) vkDestroyDebugUtilsMessengerEXT(instance_, messenger_, nullptr);
@@ -1016,7 +1019,10 @@ Result<void> VulkanDevice::createInstance() {
             vkCaps_.swapchainColorspace = true;
         }
     }
-    dlss_.load();
+    if (desc_.vendorUpscalers) {
+        dlss_.load();
+        fsr_.load();
+    }
     dlss_.instanceExtensions(available, &extensions);
     std::vector<const char*> layers;
     if (desc_.validation) {
@@ -1232,7 +1238,7 @@ Result<void> VulkanDevice::createLogicalDevice() {
     if (core13) {
         f13.dynamicRendering = useDynamic ? VK_TRUE : VK_FALSE;
         f13.synchronization2 = useSync2 ? VK_TRUE : VK_FALSE;
-        if (useDynamic || useSync2) f2.pNext = &f13;
+        f2.pNext = &f13;
     } else {
         fdr.dynamicRendering = VK_TRUE;
         fs2.synchronization2 = VK_TRUE;
@@ -1248,13 +1254,16 @@ Result<void> VulkanDevice::createLogicalDevice() {
     VulkanRayTracingSetup rt;
     vulkanRayTracingChain(physical_, apiVersion_, deviceExtensions_, &rt, &exts, &f2.pNext);
     rayTracing_ = rt.supported;
-    // A chain holds one Vulkan 1.2 structure: ray tracing's when it has one, else one of DLSS's own.
-    VkPhysicalDeviceVulkan12Features dlss12{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES};
-    if (dlss_.deviceFeatures(physical_, apiVersion_, deviceExtensions_, &exts, &f2.features,
-                             rt.supported ? &rt.f12 : &dlss12) &&
-        !rt.supported) {
-        dlss12.pNext = f2.pNext;
-        f2.pNext = &dlss12;
+    // A chain holds one Vulkan 1.2 structure: ray tracing's when it has one, else one for the vendors' upscalers.
+    VkPhysicalDeviceVulkan12Features own12{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES};
+    VkPhysicalDeviceVulkan12Features* f12 = rt.supported ? &rt.f12 : &own12;
+    bool uses12 =
+        dlss_.deviceFeatures(physical_, apiVersion_, deviceExtensions_, &exts, &f2.features, f12);
+    uses12 |= fsr_.deviceFeatures(physical_, apiVersion_, deviceExtensions_, &exts, &f2.features, f12,
+                                  core13 ? &f13 : nullptr, &f2.pNext);
+    if (uses12 && !rt.supported) {
+        own12.pNext = f2.pNext;
+        f2.pNext = &own12;
     }
     // Model upscaling (RENDER.md section 13): the tessellation feature and VK_EXT_mesh_shader, when there.
     tessellation_ = supported.tessellationShader == VK_TRUE;
@@ -1304,6 +1313,7 @@ Result<void> VulkanDevice::createLogicalDevice() {
     volkLoadDevice(device_);
     vkGetDeviceQueue(device_, queueFamily_, 0, &queue_);
     dlss_.attach(instance_, physical_, device_, queueFamily_);
+    fsr_.attach(physical_, device_);
 
     // A driver that names the features but gives no entry points gets the Vulkan 1.0 path as well.
     passApi_.init(device_, core13, useDynamic, useSync2, kFrames);
@@ -3981,6 +3991,7 @@ struct NativeAccess {
         c.queueFlags = d.queueFamily_ < n ? families[d.queueFamily_].queueFlags : 0;
         c.rendering = &d.passApi_;
         c.dlss = &d.dlss_;
+        c.fsr = &d.fsr_;
     }
 
     static VkCommandBuffer record(VulkanDevice& d) {

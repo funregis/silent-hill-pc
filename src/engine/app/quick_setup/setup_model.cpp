@@ -10,6 +10,8 @@ namespace sh::quick_setup {
 namespace {
 
 constexpr std::uint64_t kGiB = 1024ull * 1024ull * 1024ull;
+constexpr std::uint32_t kNvidia = 0x10DE;
+constexpr std::uint32_t kAmd = 0x1002;
 
 // The presets a recommendation may land on, heaviest first; the experimental ones are only ever chosen by hand.
 constexpr std::array<std::string_view, 5> kLadder = {"ultra_rtx", "ultra", "high", "enhanced", "original"};
@@ -74,6 +76,23 @@ std::string recommend_preset(const Hardware& hw, Renderer renderer, std::span<co
     return presets.empty() ? std::string() : presets.front().name;
 }
 
+Availability upscaler_availability(const Hardware& hw, UpscalerChoice choice) {
+    if (choice == UpscalerChoice::Engine) return Availability::Available;
+    if (renderer_availability(hw, Renderer::Vulkan) != Availability::Available) return Availability::NoVulkan;
+    // The name tells: ray tracing does not, which some GTX cards do in software.
+    if (choice == UpscalerChoice::Dlss && (hw.vendor_id != kNvidia || hw.gpu_name.find("RTX") == std::string::npos))
+        return Availability::NoRtxCard;
+    return Availability::Available;
+}
+
+UpscalerChoice recommend_upscaler(const Hardware& hw, std::string_view preset) {
+    if (preset == "original") return UpscalerChoice::Engine;
+    if (upscaler_availability(hw, UpscalerChoice::Dlss) == Availability::Available) return UpscalerChoice::Dlss;
+    if (hw.vendor_id == kAmd && upscaler_availability(hw, UpscalerChoice::Fsr) == Availability::Available)
+        return UpscalerChoice::Fsr;
+    return UpscalerChoice::Engine;
+}
+
 std::vector<Resolution> resolution_choices(std::span<const Resolution> modes, Resolution desktop) {
     std::vector<Resolution> out;
     const auto add = [&](Resolution r) {
@@ -99,7 +118,7 @@ std::size_t nearest_resolution(std::span<const Resolution> choices, Resolution w
 }
 
 KeyValues config_values(const Choices& c) {
-    return {
+    KeyValues values = {
         {"language", c.language.empty() ? std::string("auto") : c.language},
         {"renderer", std::string(renderer_name(c.renderer))},
         {"graphics_preset", c.preset},
@@ -108,6 +127,14 @@ KeyValues config_values(const Choices& c) {
         {"fullscreen", std::to_string(static_cast<int>(c.window_mode))},
         {"quick_setup", "0"},
     };
+    if (c.renderer == Renderer::Vulkan && c.upscaler != UpscalerChoice::Engine) {
+        // Over the preset's: the upscalers start from a picture below the window's size and do not run with MSAA.
+        values.insert(values.end(), {{"upscaler", c.upscaler == UpscalerChoice::Dlss ? "4" : "6"},
+                                     {"upscale_quality", "0"},
+                                     {"render_scale", "1.0"},
+                                     {"msaa", "0"}});
+    }
+    return values;
 }
 
 std::string new_config_text(const KeyValues& values, int config_version) {
