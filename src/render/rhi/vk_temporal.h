@@ -11,6 +11,7 @@
 #include "render/rhi/rhi.h"
 
 #include <array>
+#include <cstdint>
 #include <memory>
 #include <span>
 #include <string>
@@ -45,7 +46,8 @@ struct TemporalInputs {
     int quality = 0;                          // DLSS: post::UpscaleQuality, or kNativeQuality (vk_upscale.h)
     bool reset = false;                       // the history does not belong to this picture
     float sharpness = 0.0f;                   // 0..1
-    std::span<const TemporalVertex> dynamic;  // triangle list
+    std::span<const TemporalVertex> dynamic;
+    std::span<const std::uint32_t> dynamic_indices;  // the triangles over them
     // A tiler's result is left in its history image for the frame's resolve (result(), applyResult()) instead of
     // being drawn over `dst` of the scene target.
     bool fold = false;

@@ -433,6 +433,7 @@ void add_prelit_texture(std::uint64_t key, int width, int height, const std::uin
     t.width = width;
     t.height = height;
     t.rgba.assign(rgba, rgba + static_cast<std::size_t>(width) * height * 4);
+    t.mipmapped = hi_res(t);
     s.prelit_textures.emplace(key, std::make_shared<const SceneTexture>(std::move(t)));
 }
 

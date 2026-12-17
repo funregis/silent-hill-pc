@@ -190,33 +190,37 @@ void SkinModel::pose(const std::vector<BoneTransform>& bones, const std::vector<
 
 void SkinModel::pose(const BoneTransform* bones, std::size_t bone_count, const std::uint8_t* have, float* xyz,
                      std::uint8_t* ok) const {
-    for (std::size_t v = 0; v < vertices.size(); ++v) {
-        const SkinVertex& sv = vertices[v];
-        double p[3] = {0, 0, 0};
-        double ws = 0;
-        for (int q = 0; q < sv.count; ++q) {
-            const SkinInfluence& in = sv.influence[static_cast<std::size_t>(q)];
-            const auto b = static_cast<std::size_t>(in.bone);
-            if (b >= bone_count || !have[b]) {
-                continue;
-            }
-            const BoneTransform& t = bones[b];
-            for (int r = 0; r < 3; ++r) {
-                const auto r3 = static_cast<std::size_t>(r * 3);
-                p[r] += in.weight * (static_cast<double>(t.m[r3]) * in.local[0] + static_cast<double>(t.m[r3 + 1]) * in.local[1] +
-                                     static_cast<double>(t.m[r3 + 2]) * in.local[2] + t.t[static_cast<std::size_t>(r)]);
-            }
-            ws += in.weight;
-        }
-        ok[v] = 0;
-        if (ws < 1e-4) {
+    for (std::size_t v = 0; v < vertices.size(); ++v) pose_vertex(v, bones, bone_count, have, xyz, ok);
+}
+
+void SkinModel::pose_vertex(std::size_t v, const BoneTransform* bones, std::size_t bone_count,
+                            const std::uint8_t* have, float* xyz, std::uint8_t* ok) const {
+    const SkinVertex& sv = vertices[v];
+    double p[3] = {0, 0, 0};
+    double ws = 0;
+    for (int q = 0; q < sv.count; ++q) {
+        const SkinInfluence& in = sv.influence[static_cast<std::size_t>(q)];
+        const auto b = static_cast<std::size_t>(in.bone);
+        if (b >= bone_count || !have[b]) {
             continue;
         }
+        const BoneTransform& t = bones[b];
         for (int r = 0; r < 3; ++r) {
-            xyz[v * 3 + static_cast<std::size_t>(r)] = static_cast<float>(p[r] / ws);
+            const auto r3 = static_cast<std::size_t>(r * 3);
+            p[r] += in.weight * (static_cast<double>(t.m[r3]) * in.local[0] +
+                                 static_cast<double>(t.m[r3 + 1]) * in.local[1] +
+                                 static_cast<double>(t.m[r3 + 2]) * in.local[2] + t.t[static_cast<std::size_t>(r)]);
         }
-        ok[v] = 1;
+        ws += in.weight;
     }
+    ok[v] = 0;
+    if (ws < 1e-4) {
+        return;
+    }
+    for (int r = 0; r < 3; ++r) {
+        xyz[v * 3 + static_cast<std::size_t>(r)] = static_cast<float>(p[r] / ws);
+    }
+    ok[v] = 1;
 }
 
 void SkinModel::joint_shifts(const BoneRest* rest, int count, double unit,

@@ -10,6 +10,7 @@
 
 #include "render/rhi/vk_temporal.h"
 
+#include "formats/common/parallel.h"
 #include "render/rhi/rhi_vulkan_native.h"
 #include "render/rhi/vk_dlss.h"
 #include "render/rhi/vk_fsr.h"
@@ -457,7 +458,7 @@ Result<void> VulkanTemporal::ensureVertices(Slot& slot, std::size_t bytes) {
     while (size < bytes) size *= 2;
     VkBufferCreateInfo bi{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
     bi.size = size;
-    bi.usage = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT;
+    bi.usage = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT;
     VmaAllocationCreateInfo ai{};
     ai.usage = VMA_MEMORY_USAGE_AUTO;
     ai.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT;
@@ -620,7 +621,7 @@ void VulkanTemporal::recordTiler(VkCommandBuffer cmd, VkDescriptorSet set, const
     };
 
     const bool temporal = in.mode != TemporalMode::Spatial;
-    const bool moving = temporal && !in.dynamic.empty();
+    const bool moving = temporal && !in.dynamic_indices.empty();
     const GpuImage& histOut = history_[current_];
     // The scene's writes before everything; the old contents of what is drawn now are not needed.
     VkMemoryBarrier2 scene{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
@@ -661,7 +662,8 @@ void VulkanTemporal::recordTiler(VkCommandBuffer cmd, VkDescriptorSet set, const
         vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, 0, 1, &set, 0, nullptr);
         const VkDeviceSize offset = 0;
         vkCmdBindVertexBuffers(cmd, 0, 1, &slot.vbo, &offset);
-        vkCmdDraw(cmd, static_cast<std::uint32_t>(in.dynamic.size()), 1, 0, 0);
+        vkCmdBindIndexBuffer(cmd, slot.vbo, in.dynamic.size_bytes(), VK_INDEX_TYPE_UINT32);
+        vkCmdDrawIndexed(cmd, static_cast<std::uint32_t>(in.dynamic_indices.size()), 1, 0, 0, 0);
         ctx_.rendering->end(cmd);
         images.clear();
         imageBarrier(images, motionImage_.image, att, ro, output, written, fragment, read);
@@ -757,10 +759,11 @@ Result<void> VulkanTemporal::apply(const TemporalInputs& in) {
     const VkPipeline composite = graphicsPipeline(color.format, false);
     if (!composite) return Result<void>::fail("temporal: no composite pipeline for the scene format");
     Slot& slot = slots_[vkn::frameSlot(device_) % slots_.size()];
-    const std::size_t vbytes = in.dynamic.size_bytes();
-    if (vbytes > 0) {
-        if (auto r = ensureVertices(slot, vbytes); !r) return r;
-        std::memcpy(slot.vboMapped, in.dynamic.data(), vbytes);
+    const std::size_t vbytes = in.dynamic.size_bytes(), ibytes = in.dynamic_indices.size_bytes();
+    if (ibytes > 0) {
+        if (auto r = ensureVertices(slot, vbytes + ibytes); !r) return r;
+        parallel_copy(slot.vboMapped, in.dynamic.data(), vbytes);
+        parallel_copy(static_cast<std::byte*>(slot.vboMapped) + vbytes, in.dynamic_indices.data(), ibytes);
         vmaFlushAllocation(ctx_.allocator, slot.vboAlloc, 0, VK_WHOLE_SIZE);
     }
 
@@ -881,7 +884,8 @@ Result<void> VulkanTemporal::apply(const TemporalInputs& in) {
             vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, 0, 1, &set, 0, nullptr);
             const VkDeviceSize offset = 0;
             vkCmdBindVertexBuffers(cmd, 0, 1, &slot.vbo, &offset);
-            vkCmdDraw(cmd, static_cast<std::uint32_t>(in.dynamic.size()), 1, 0, 0);
+            vkCmdBindIndexBuffer(cmd, slot.vbo, in.dynamic.size_bytes(), VK_INDEX_TYPE_UINT32);
+            vkCmdDrawIndexed(cmd, static_cast<std::uint32_t>(in.dynamic_indices.size()), 1, 0, 0, 0);
             ctx_.rendering->end(cmd);
         }
         barrier(cmd);

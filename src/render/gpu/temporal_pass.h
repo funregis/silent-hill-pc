@@ -45,6 +45,17 @@ public:
     void apply();
 
 private:
+    // What the motion of a posed mesh needs of it in the next frame.
+    struct Posed {
+        std::uint64_t texture_key = 0;
+        scene::Blend blend = scene::Blend::Opaque;
+        bool isolated = false;
+        bool depth_reset = false;
+        float h = 0, geom_ofs_x = 0, geom_ofs_y = 0;
+        std::vector<std::array<float, 3>> vertices;
+        scene::IndexList indices;
+    };
+    static bool same_shape(const Posed& a, const Posed& b);
     struct Snapshot {
         bool valid = false;
         int frame = -1;
@@ -54,7 +65,7 @@ private:
         float geom_ofs_x = 0, geom_ofs_y = 0;
         float sz_max = 65535;
         std::string first_cell;
-        std::vector<scene::PrelitMesh> prelit;
+        std::vector<Posed> prelit;
         std::vector<scene::ObjectRef> objects;
     };
     std::array<float, 4> proj_of(const Snapshot& s, float h, float gx, float gy) const;
@@ -77,6 +88,7 @@ private:
     rhi::TextureH color_, depth_;
     rhi::Viewport src_{};
     std::vector<rhi::TemporalVertex> motion_;
+    std::vector<std::uint32_t> motion_indices_;
     int failures_ = 0;
 };
 

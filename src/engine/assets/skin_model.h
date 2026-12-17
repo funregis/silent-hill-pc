@@ -114,6 +114,9 @@ public:
     // The same into caller buffers of vertices.size() * 3 floats and vertices.size() flags.
     void pose(const BoneTransform* bones, std::size_t bone_count, const std::uint8_t* have, float* xyz,
               std::uint8_t* ok) const;
+    // One vertex of it, into its place in the same buffers.
+    void pose_vertex(std::size_t v, const BoneTransform* bones, std::size_t bone_count, const std::uint8_t* have,
+                     float* xyz, std::uint8_t* ok) const;
 };
 
 // The file of an image the glTF names: `resolved` is the uri resolved against the glTF's folder. The engine's

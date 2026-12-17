@@ -1,6 +1,7 @@
 #include "render/scene/area_cells.h"
 
 #include "formats/common/json.h"
+#include "formats/common/parallel.h"
 #include "formats/gltf/cgltf_prefixed.h"
 #include "formats/gltf/ps1_blend.h"
 #include "formats/png/sh_png.h"
@@ -677,7 +678,7 @@ std::vector<SceneTexture> mip_levels(const SceneTexture& t) {
             y = std::min(y, prev->height - 1);
             return &prev->rgba[(static_cast<std::size_t>(y) * prev->width + x) * 4];
         };
-        for (int y = 0; y < h; ++y) {
+        const auto row = [&](int y) {
             for (int x = 0; x < w; ++x) {
                 int sum[3] = {0, 0, 0}, n = 0, stp = 0;
                 for (int k = 0; k < 4; ++k) {
@@ -697,7 +698,10 @@ std::vector<SceneTexture> mip_levels(const SceneTexture& t) {
                 // Coverage by majority, as the shader's filter decides it: a cut-out keeps its edge at every level.
                 o[3] = n < 2 ? 0 : (stp * 2 > n ? 128 : 255);
             }
-        }
+        };
+        parallel_ranges(static_cast<std::size_t>(h), 64, [&](std::size_t begin, std::size_t end) {
+            for (std::size_t y = begin; y < end; ++y) row(static_cast<int>(y));
+        });
         out.push_back(std::move(next));
         prev = &out.back();
     }

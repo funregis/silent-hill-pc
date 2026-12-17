@@ -4,6 +4,7 @@
 
 #include "render/rhi/rhi_vulkan_native.h"
 
+#include "formats/common/parallel.h"
 #include "render/rhi/rhi_pool.h"
 #include "render/rhi/rhi_vulkan_native.h"
 #include "render/rhi/pipeline_store.h"
@@ -3126,7 +3127,7 @@ void VulkanList::uploadBuffer(BufferH buffer, std::uint32_t offset, std::span<co
     Slice s;
     if (!dev_.allocHost(dev_.frame().staging, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, kStagingChunk, data.size(), 16, 0, &s))
         return;
-    std::memcpy(s.ptr, data.data(), data.size());
+    parallel_copy(s.ptr, data.data(), data.size());
     ++dev_.counts_.bufferUploads;
     dev_.counts_.uploadBytes += data.size();
     // A write from offset 0 starts the contents afresh: a buffer the frame already drew from takes new memory for

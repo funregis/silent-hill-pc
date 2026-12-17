@@ -4,6 +4,7 @@
 #include "render/gpu/temporal_pass.h"
 
 #include "engine/log/sh_log.h"
+#include "formats/common/parallel.h"
 #include "render/gpu/gpu_types.h"
 #include "render/gpu/device_host.h"
 #include "render/gpu/renderer.h"
@@ -17,15 +18,13 @@ namespace sh::gpu {
 
 namespace {
 
-// More motion triangles than this in one frame are not drawn; what is left falls back to the camera's motion.
+// More motion geometry than this in one frame is not drawn; what is left falls back to the camera's motion.
 constexpr std::size_t kMaxMotionVertices = 1500000;
+constexpr std::size_t kMaxMotionIndices = 6 * kMaxMotionVertices;
 // Frames after a feedback effect (the game reading or holding its own frame) that are left alone.
 constexpr int kFeedbackFrames = 30;
-
-bool same_shape(const scene::PrelitMesh& a, const scene::PrelitMesh& b) {
-    return a.vertices.size() == b.vertices.size() && a.indices.size() == b.indices.size() &&
-           a.texture_key == b.texture_key && a.isolated == b.isolated;
-}
+// Vertices a thread takes at a time.
+constexpr std::size_t kMotionGrain = 4096;
 
 post::CameraPose pose_of(const scene::Frame& f) {
     post::CameraPose p;
@@ -48,6 +47,11 @@ std::array<double, 3> to_world(const scene::ObjectRef& o, const scene::CellVerte
 }
 
 }  // namespace
+
+bool TemporalPass::same_shape(const Posed& a, const Posed& b) {
+    return a.vertices.size() == b.vertices.size() && a.indices.size() == b.indices.size() &&
+           a.texture_key == b.texture_key && a.isolated == b.isolated;
+}
 
 TemporalPass::TemporalPass(Renderer& owner) : owner_(owner) {}
 
@@ -128,7 +132,8 @@ void TemporalPass::jitter(scene::View& view, float viewport_w, float viewport_h)
 void TemporalPass::note_world(const scene::Frame& frame, const scene::View& view, rhi::TextureH color,
                               rhi::TextureH depth, const rhi::Viewport& viewport) {
     if (!engaged()) return;
-    if (!(now_.valid && now_.frame == frame_)) before_ = std::move(now_);
+    // Swapped, not moved: the older picture's memory takes the new one.
+    if (!(now_.valid && now_.frame == frame_)) std::swap(before_, now_);
     Snapshot& s = now_;
     s.valid = true;
     s.frame = frame_;
@@ -143,7 +148,24 @@ void TemporalPass::note_world(const scene::Frame& frame, const scene::View& view
     s.geom_ofs_y = frame.geom_ofs_y;
     s.sz_max = view.sz_max;
     s.first_cell = frame.cells.empty() ? std::string() : frame.cells.front().stem;
-    s.prelit = frame.prelit;
+    s.prelit.resize(frame.prelit.size());
+    for (std::size_t i = 0; i < frame.prelit.size(); ++i) {
+        const scene::PrelitMesh& m = frame.prelit[i];
+        Posed& p = s.prelit[i];
+        p.texture_key = m.texture_key;
+        p.blend = m.blend;
+        p.isolated = m.isolated;
+        p.depth_reset = m.depth_reset;
+        p.h = m.h;
+        p.geom_ofs_x = m.geom_ofs_x;
+        p.geom_ofs_y = m.geom_ofs_y;
+        p.indices = m.indices;
+        p.vertices.resize(m.vertices.size());
+        parallel_ranges(m.vertices.size(), kMotionGrain, [&](std::size_t begin, std::size_t end) {
+            for (std::size_t v = begin; v < end; ++v)
+                p.vertices[v] = {m.vertices[v].x, m.vertices[v].y, m.vertices[v].z};
+        });
+    }
     s.objects = frame.objects;
     color_ = color;
     depth_ = depth;
@@ -161,11 +183,12 @@ std::array<float, 4> TemporalPass::proj_of(const Snapshot& s, float h, float gx,
 
 void TemporalPass::build_motion(const Snapshot& now, const Snapshot& before) {
     motion_.clear();
+    motion_indices_.clear();
     const float jx = jittering_ ? 2.0f * jitter_px_[0] / src_.w : 0.0f;
     const float jy = jittering_ ? -2.0f * jitter_px_[1] / src_.h : 0.0f;
     const float depth_scale = 1.0f / std::max(now.sz_max, 1.0f);
-    auto emit = [&](const std::array<float, 4>& pc, float x, float y, float z, const std::array<float, 4>& pp, float px,
-                    float py, float pz, float kind) {
+    auto corner = [&](const std::array<float, 4>& pc, float x, float y, float z, const std::array<float, 4>& pp,
+                      float px, float py, float pz, float kind) {
         rhi::TemporalVertex v{};
         const float cx = pc[0] * x + pc[2] * z, cy = pc[1] * y + pc[3] * z;
         v.clip[0] = cx + jx * z;
@@ -179,14 +202,14 @@ void TemporalPass::build_motion(const Snapshot& now, const Snapshot& before) {
         v.prev[1] = pp[1] * py + pp[3] * pz;
         v.prev[2] = pz;
         v.kind = kind;
-        motion_.push_back(v);
+        return v;
     };
 
     std::vector<bool> used(before.prelit.size(), false);
     for (std::size_t i = 0; i < now.prelit.size(); ++i) {
-        const scene::PrelitMesh& m = now.prelit[i];
+        const Posed& m = now.prelit[i];
         if (m.indices.size() < 3 || m.depth_reset) continue;
-        const scene::PrelitMesh* p = nullptr;
+        const Posed* p = nullptr;
         if (i < before.prelit.size() && !used[i] && same_shape(before.prelit[i], m)) {
             p = &before.prelit[i];
             used[i] = true;
@@ -200,22 +223,32 @@ void TemporalPass::build_motion(const Snapshot& now, const Snapshot& before) {
         const float kind = m.blend != scene::Blend::Opaque ? 3.0f : (p ? 1.0f : 2.0f);
         const auto pc = proj_of(now, m.isolated ? m.h : now.pose.h, m.isolated ? m.geom_ofs_x : now.geom_ofs_x,
                                 m.isolated ? m.geom_ofs_y : now.geom_ofs_y);
-        const scene::PrelitMesh& q = p ? *p : m;
+        const Posed& q = p ? *p : m;
         const auto pp =
             p ? proj_of(before, q.isolated ? q.h : before.pose.h, q.isolated ? q.geom_ofs_x : before.geom_ofs_x,
                         q.isolated ? q.geom_ofs_y : before.geom_ofs_y)
               : pc;
         const std::size_t n = m.indices.size() / 3 * 3;
-        if (motion_.size() + n > kMaxMotionVertices) break;
-        for (std::size_t t = 0; t < n; t += 3) {
-            const std::uint32_t* tri = &m.indices[t];
-            if (tri[0] >= m.vertices.size() || tri[1] >= m.vertices.size() || tri[2] >= m.vertices.size()) continue;
-            for (int c = 0; c < 3; ++c) {
-                const scene::PrelitVertex& a = m.vertices[tri[c]];
-                const scene::PrelitVertex& b = q.vertices[tri[c]];
-                emit(pc, a.x, a.y, a.z, pp, b.x, b.y, b.z, kind);
+        const std::size_t base = motion_.size(), first = motion_indices_.size(), count = m.vertices.size();
+        if (count == 0 || base + count > kMaxMotionVertices || first + n > kMaxMotionIndices) continue;
+        motion_.resize(base + count);
+        parallel_ranges(count, kMotionGrain, [&](std::size_t begin, std::size_t end) {
+            for (std::size_t v = begin; v < end; ++v) {
+                const auto& a = m.vertices[v];
+                const auto& b = q.vertices[v];
+                motion_[base + v] = corner(pc, a[0], a[1], a[2], pp, b[0], b[1], b[2], kind);
             }
-        }
+        });
+        motion_indices_.resize(first + n);
+        parallel_ranges(n / 3, kMotionGrain * 2, [&](std::size_t begin, std::size_t end) {
+            for (std::size_t t = begin * 3; t < end * 3; t += 3) {
+                const std::uint32_t* tri = &m.indices[t];
+                // A triangle past the vertices becomes a point, which draws nothing.
+                const bool good = tri[0] < count && tri[1] < count && tri[2] < count;
+                for (std::size_t c = 0; c < 3; ++c)
+                    motion_indices_[first + t + c] = static_cast<std::uint32_t>(base + (good ? tri[c] : 0));
+            }
+        });
     }
 
     for (std::size_t i = 0; i < now.objects.size(); ++i) {
@@ -242,7 +275,9 @@ void TemporalPass::build_motion(const Snapshot& now, const Snapshot& before) {
                                : p                                                                   ? 1.0f
                                                                                                      : 2.0f;
             const std::uint32_t n = r.count / 3 * 3;
-            if (motion_.size() + n > kMaxMotionVertices || r.first + n > mesh.indices.size()) break;
+            if (motion_.size() + n > kMaxMotionVertices || motion_indices_.size() + n > kMaxMotionIndices ||
+                r.first + n > mesh.indices.size())
+                break;
             for (std::uint32_t t = 0; t < n; t += 3) {
                 const std::uint32_t* tri = &mesh.indices[r.first + t];
                 if (tri[0] >= mesh.vertices.size() || tri[1] >= mesh.vertices.size() || tri[2] >= mesh.vertices.size())
@@ -251,8 +286,10 @@ void TemporalPass::build_motion(const Snapshot& now, const Snapshot& before) {
                     const scene::CellVertex& v = mesh.vertices[tri[c]];
                     const auto a = to_view(now.pose, to_world(o, v));
                     const auto b = p ? to_view(before.pose, to_world(*p, v)) : a;
-                    emit(pc, static_cast<float>(a[0]), static_cast<float>(a[1]), static_cast<float>(a[2]), pp,
-                         static_cast<float>(b[0]), static_cast<float>(b[1]), static_cast<float>(b[2]), kind);
+                    motion_indices_.push_back(static_cast<std::uint32_t>(motion_.size()));
+                    motion_.push_back(corner(pc, static_cast<float>(a[0]), static_cast<float>(a[1]),
+                                             static_cast<float>(a[2]), pp, static_cast<float>(b[0]),
+                                             static_cast<float>(b[1]), static_cast<float>(b[2]), kind));
                 }
             }
         }
@@ -306,6 +343,7 @@ void TemporalPass::apply() {
     last_mode_ = mode;
     in.reset = !continuous;
     motion_.clear();
+    motion_indices_.clear();
     if (continuous) {
         in.prev_proj = proj_of(before_, before_.pose.h, before_.geom_ofs_x, before_.geom_ofs_y);
         in.reproject = post::reprojection(now_.pose, before_.pose);
@@ -316,6 +354,7 @@ void TemporalPass::apply() {
         in.reproject = post::reprojection(now_.pose, now_.pose);
     }
     in.dynamic = motion_;
+    in.dynamic_indices = motion_indices_;
     // A phone's result over the whole target is left to the HDR resolve, which reads it from the history instead of
     // a pass that loads and stores the scene target (Targets::world_layer).
     in.fold = phone_gpu() && in.mode == rhi::TemporalMode::Taa &&

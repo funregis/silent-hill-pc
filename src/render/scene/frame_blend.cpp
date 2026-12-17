@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "render/scene/frame_blend.h"
 
+#include "formats/common/parallel.h"
+
 #include <algorithm>
 #include <cmath>
 #include <utility>
@@ -237,14 +239,16 @@ void blend_frames(const Frame& from, const Frame& to, double t, Frame& out, cons
         if (older != nullptr && (!same_shape(*older, newer) ||
                                  distance(centre(back_from, *older), centre(back_to, newer)) > limits.mesh_move))
             older = nullptr;
-        for (std::size_t v = 0; v < mesh.vertices.size(); ++v) {
-            Vec3 world = world_of(back_to, newer.vertices[v]);
-            if (older != nullptr) world = lerp(world_of(back_from, older->vertices[v]), world, t);
-            const Vec3 view = rotate(cam.rot, world);
-            mesh.vertices[v].x = static_cast<float>(view[0] + cam.trans[0]);
-            mesh.vertices[v].y = static_cast<float>(view[1] + cam.trans[1]);
-            mesh.vertices[v].z = static_cast<float>(view[2] + cam.trans[2]);
-        }
+        parallel_ranges(mesh.vertices.size(), 2048, [&](std::size_t begin, std::size_t end) {
+            for (std::size_t v = begin; v < end; ++v) {
+                Vec3 world = world_of(back_to, newer.vertices[v]);
+                if (older != nullptr) world = lerp(world_of(back_from, older->vertices[v]), world, t);
+                const Vec3 view = rotate(cam.rot, world);
+                mesh.vertices[v].x = static_cast<float>(view[0] + cam.trans[0]);
+                mesh.vertices[v].y = static_cast<float>(view[1] + cam.trans[1]);
+                mesh.vertices[v].z = static_cast<float>(view[2] + cam.trans[2]);
+            }
+        });
         // Model upscaling's patch normals turn with the camera like the positions (the pose's own turn is small).
         for (std::size_t v = 0; v < mesh.patch_normals.size() && v < newer.patch_normals.size(); ++v) {
             const auto& n = newer.patch_normals[v];

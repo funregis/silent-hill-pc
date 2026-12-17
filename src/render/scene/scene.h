@@ -17,6 +17,7 @@
 #include <array>
 #include <cstdint>
 #include <functional>
+#include <initializer_list>
 #include <memory>
 #include <optional>
 #include <span>
@@ -143,6 +144,37 @@ constexpr Blend blend_of_abr(int abr) {
     }
 }
 
+// The triangles of a posed mesh. Copies of a frame (the tick pictures, the motion pass) share one list: they are the
+// larger half of a detailed model and the same in every pose. A change gives the changed copy its own list.
+class IndexList {
+public:
+    IndexList() = default;
+    IndexList(std::initializer_list<std::uint32_t> list)
+        : list_(std::make_shared<std::vector<std::uint32_t>>(list)) {}
+    IndexList(std::vector<std::uint32_t> list)
+        : list_(std::make_shared<std::vector<std::uint32_t>>(std::move(list))) {}
+
+    std::size_t size() const { return list_ ? list_->size() : 0; }
+    bool empty() const { return size() == 0; }
+    const std::uint32_t* data() const { return list_ ? list_->data() : nullptr; }
+    const std::uint32_t* begin() const { return data(); }
+    const std::uint32_t* end() const { return data() + size(); }
+    const std::uint32_t& operator[](std::size_t i) const { return (*list_)[i]; }
+    void push_back(std::uint32_t i) { own().push_back(i); }
+    void assign(const std::uint32_t* first, const std::uint32_t* last) { own().assign(first, last); }
+
+private:
+    std::vector<std::uint32_t>& own() {
+        if (!list_) {
+            list_ = std::make_shared<std::vector<std::uint32_t>>();
+        } else if (list_.use_count() > 1) {
+            list_ = std::make_shared<std::vector<std::uint32_t>>(*list_);
+        }
+        return *list_;
+    }
+    std::shared_ptr<std::vector<std::uint32_t>> list_;
+};
+
 // A mesh posed and lit by the game this frame (a character, an item preview): positions already in view space.
 struct PrelitMesh {
     std::uint64_t texture_key = 0;            // 0 = untextured; see prelit_texture()
@@ -165,7 +197,7 @@ struct PrelitMesh {
     // Isolated: no colour, only depth written over whatever is there (a UI preview's own depth, preview.h).
     bool depth_reset = false;
     std::vector<PrelitVertex> vertices;
-    std::vector<std::uint32_t> indices;
+    IndexList indices;
     // Model upscaling (model_upscale.h): the patch normal of every vertex (view space, w = 1 on a crease), filled by
     // the pose code while upscaling is on; empty = drawn plain. The meshes of one model share `upscale_model` (not 0)
     // and so one level, which keeps their shared edges closed.

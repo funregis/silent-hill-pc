@@ -31,6 +31,7 @@
 #include "render/frame/frame.h"
 #include "engine/camera/view_system.h"
 #include "engine/math/precise_capture.h"
+#include "formats/common/parallel.h"
 #include "render/game_view.h"
 #include "render/precision/pc_smooth_xform.h"
 #include "render/scene/model_upscale.h"
@@ -47,6 +48,8 @@ constexpr int kMaxBones = 64;
 constexpr int kMaxParts = 64;
 // The ordering-table base of the characters' parts.
 constexpr int kOtBase = 2;
+// Vertices a thread poses at a time.
+constexpr std::size_t kPoseGrain = 2048;
 
 // The triangles of one mesh node with one material over the vertices they use (`verts` in first-use order,
 // `tris` local to it).
@@ -57,12 +60,19 @@ struct Group {
     std::vector<std::uint32_t> tris;
 };
 
+// The triangles of one material as they were last drawn, kept while the same parts show.
+struct DrawnIndices {
+    std::uint64_t parts = 0;  // bit g: group g is in it
+    sh::scene::IndexList list;
+};
+
 struct Model {
     std::string key;  // "CHARA/HERO.glb"
     std::unique_ptr<sh::assets::SkinModel> skin;  // null: missing or unusable, not looked for again
     std::vector<ShortVec4> normal;                // per vertex: the inward normal, Q12 (the light's convention)
     std::vector<std::uint8_t> dominant;
     std::vector<Group> groups;
+    std::vector<DrawnIndices> drawn;  // by material + 1
     // Model upscaling (render/scene/model_upscale.h): vertices welded by their skin influences, which place them
     // alike in every pose.
     sh::scene::PnWeld weld;
@@ -238,6 +248,7 @@ void prepare(Model& m) {
         }
         m.groups.push_back(std::move(g));
     }
+    m.drawn.assign(m.skin->materials.size() + 1, {});
     m.parts_of = nullptr;
     m.has_solid_material = false;
     for (const sh::assets::SkinMaterial& mat : m.skin->materials) {
@@ -420,8 +431,13 @@ void patch_normals(const Instance& in, const Model& m, std::vector<std::array<fl
                           out);
 }
 
-// One view-space mesh per material of the posed character, placed at `key`.
-void submit(const Instance& in, const Model& m, bool hide_head, sh::frame::OrderKey key) {
+bool shown(const Instance& in, const Group& g) {
+    return g.part < 0 || in.part_visible[static_cast<std::size_t>(g.part)];
+}
+
+// One view-space mesh per material of the posed character, placed at `key`. `whole`: every vertex of the shown parts
+// was posed, so no triangle is left out.
+void submit(const Instance& in, Model& m, bool hide_head, bool whole, sh::frame::OrderKey key) {
     const PoseScratch& s = scratch();
     const int material_count = static_cast<int>(m.skin->materials.size());
     // The meshes of one character share one upscaling level (PrelitMesh::upscale_model).
@@ -435,15 +451,30 @@ void submit(const Instance& in, const Model& m, bool hide_head, sh::frame::Order
     for (int mi = -1; mi < material_count; ++mi) {
         sh::scene::PrelitMesh mesh;
         if (upscale) mesh.upscale_model = upscale_model;
+        const auto drawn = [&](const Group& g) {
+            return g.material == mi && shown(in, g) && !g.verts.empty() && g.tris.size() >= 3;
+        };
+        std::size_t vertices = 0;
+        std::uint64_t parts = 0;
+        for (std::size_t i = 0; i < m.groups.size(); ++i) {
+            if (!drawn(m.groups[i])) continue;
+            vertices += m.groups[i].verts.size();
+            if (i < 64) parts |= std::uint64_t{1} << i;
+        }
+        if (vertices == 0) continue;
+        mesh.vertices.reserve(vertices);
+        if (upscale) mesh.patch_normals.reserve(vertices);
+        DrawnIndices& last = m.drawn[static_cast<std::size_t>(mi + 1)];
+        const bool plain = whole && !hide_head && m.groups.size() <= 64;
+        const bool kept = plain && !last.list.empty() && last.parts == parts;
+        std::vector<std::uint32_t> indices;
         for (const Group& g : m.groups) {
-            const int gv = static_cast<int>(g.verts.size());
             const int gi = static_cast<int>(g.tris.size());
-            if (g.material != mi || (g.part >= 0 && !in.part_visible[static_cast<std::size_t>(g.part)]) || gv == 0 ||
-                gi < 3) {
+            if (!drawn(g)) {
                 continue;
             }
             const std::uint32_t base = static_cast<std::uint32_t>(mesh.vertices.size());
-            for (int t = 0; t + 2 < gi; t += 3) {
+            for (int t = 0; !kept && t + 2 < gi; t += 3) {
                 const int a = g.verts[g.tris[static_cast<std::size_t>(t)]];
                 const int b = g.verts[g.tris[static_cast<std::size_t>(t + 1)]];
                 const int c = g.verts[g.tris[static_cast<std::size_t>(t + 2)]];
@@ -456,25 +487,35 @@ void submit(const Instance& in, const Model& m, bool hide_head, sh::frame::Order
                     continue;
                 }
                 for (int k = 0; k < 3; ++k) {
-                    mesh.indices.push_back(base + g.tris[static_cast<std::size_t>(t + k)]);
+                    indices.push_back(base + g.tris[static_cast<std::size_t>(t + k)]);
                 }
             }
-            for (int vi : g.verts) {
-                const std::size_t v = static_cast<std::size_t>(vi);
-                const auto& uv = m.skin->vertices[v].uv;
-                sh::scene::PrelitVertex o;
-                o.x = s.xyz[v * 3];
-                o.y = s.xyz[v * 3 + 1];
-                o.z = s.xyz[v * 3 + 2];
-                o.u = uv[0];
-                o.v = uv[1];
-                o.r = s.rgb[v * 3];
-                o.g = s.rgb[v * 3 + 1];
-                o.b = s.rgb[v * 3 + 2];
-                o.a = 255;
-                mesh.vertices.push_back(o);
-                if (upscale) mesh.patch_normals.push_back(pn[v]);
+            mesh.vertices.resize(base + g.verts.size());
+            sh::parallel_ranges(g.verts.size(), kPoseGrain, [&](std::size_t begin, std::size_t end) {
+                for (std::size_t i = begin; i < end; ++i) {
+                    const std::size_t v = static_cast<std::size_t>(g.verts[i]);
+                    const auto& uv = m.skin->vertices[v].uv;
+                    sh::scene::PrelitVertex& o = mesh.vertices[base + i];
+                    o.x = s.xyz[v * 3];
+                    o.y = s.xyz[v * 3 + 1];
+                    o.z = s.xyz[v * 3 + 2];
+                    o.u = uv[0];
+                    o.v = uv[1];
+                    o.r = s.rgb[v * 3];
+                    o.g = s.rgb[v * 3 + 1];
+                    o.b = s.rgb[v * 3 + 2];
+                    o.a = 255;
+                }
+            });
+            if (upscale) {
+                for (int vi : g.verts) mesh.patch_normals.push_back(pn[static_cast<std::size_t>(vi)]);
             }
+        }
+        if (kept) {
+            mesh.indices = last.list;
+        } else {
+            mesh.indices = sh::scene::IndexList(std::move(indices));
+            if (plain) last = {parts, mesh.indices};
         }
         if (mesh.indices.size() < 3) {
             continue;
@@ -613,22 +654,18 @@ void end(Instance& in, void* /*ot: the world layer*/, int shift, bool hide_head)
     }
 
     PoseScratch& s = scratch();
-    m.skin->pose(in.bones.data(), in.bones.size(), in.have.data(), s.xyz.data(), s.ok.data());
-    float min_z = 1e30f, max_z = 0.0f;
-    const std::size_t count = m.skin->vertices.size();
-    for (std::size_t v = 0; v < count; ++v) {
-        const float z = s.xyz[v * 3 + 2];
-        const std::size_t db = m.dominant[v];
-        std::uint8_t* rgb = &s.rgb[v * 3];
+    const auto pose_vertex = [&](std::size_t v) {
+        m.skin->pose_vertex(v, in.bones.data(), in.bones.size(), in.have.data(), s.xyz.data(), s.ok.data());
         if (!s.ok[v]) {
-            continue;
+            return;
         }
+        const float z = s.xyz[v * 3 + 2];
         if (z < 16.0f || z > 65535.0f) {
             s.ok[v] = 0;
-            continue;
+            return;
         }
-        min_z = z < min_z ? z : min_z;
-        max_z = z > max_z ? z : max_z;
+        const std::size_t db = m.dominant[v];
+        std::uint8_t* rgb = &s.rgb[v * 3];
         if (!in.lit[db]) {
             rgb[0] = rgb[1] = rgb[2] = 128;
         } else if (in.light_mode == 0) {
@@ -636,13 +673,40 @@ void end(Instance& in, void* /*ot: the world layer*/, int shift, bool hide_head)
         } else {
             shade(in, in.light[db], m.normal[v], rgb);
         }
+    };
+    float min_z = 1e30f, max_z = 0.0f;
+    bool whole = true;
+    const auto measure = [&](std::size_t v) {
+        if (!s.ok[v]) {
+            whole = false;
+            return;
+        }
+        const float z = s.xyz[v * 3 + 2];
+        min_z = z < min_z ? z : min_z;
+        max_z = z > max_z ? z : max_z;
+    };
+    if (m.from_mod) {
+        // The parts not shown cost nothing: a detailed model may carry several heads or hands for one to be seen.
+        for (const Group& g : m.groups) {
+            if (!shown(in, g)) continue;
+            sh::parallel_ranges(g.verts.size(), kPoseGrain, [&](std::size_t begin, std::size_t end) {
+                for (std::size_t i = begin; i < end; ++i) pose_vertex(static_cast<std::size_t>(g.verts[i]));
+            });
+            for (int v : g.verts) measure(static_cast<std::size_t>(v));
+        }
+    } else {
+        const std::size_t count = m.skin->vertices.size();
+        sh::parallel_ranges(count, kPoseGrain, [&](std::size_t begin, std::size_t end) {
+            for (std::size_t v = begin; v < end; ++v) pose_vertex(v);
+        });
+        for (std::size_t v = 0; v < count; ++v) measure(v);
     }
     if (max_z <= 0.0f) {
         return;
     }
     sh::frame::state().note_item_depth(static_cast<unsigned>(max_z));
     const int bucket = kOtBase + ((static_cast<int>(min_z) >> shift) >> 2);
-    submit(in, m, hide_head, world_order_key(bucket));
+    submit(in, m, hide_head, whole, world_order_key(bucket));
 }
 
 }  // namespace

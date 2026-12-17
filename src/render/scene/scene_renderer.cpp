@@ -1,5 +1,6 @@
 // SceneRenderer (scene.h): GPU copies of the cells and textures a frame uses, and the draws of one frame.
 
+#include "formats/common/parallel.h"
 #include "render/scene/area_cells.h"
 #include "render/scene/fog_cutoff.h"
 #include "render/scene/materials.h"
@@ -1573,6 +1574,15 @@ Result<void> SceneRenderer::prepare(CommandList& cmd, const Frame& frame) {
     im.scratch_vertices.clear();
     im.scratch_indices.clear();
     im.scratch_patch_normals.clear();
+    {
+        std::size_t vertices = 0, indices = 0;
+        for (const PrelitMesh& m : frame.prelit) {
+            vertices += m.vertices.size();
+            indices += m.indices.size();
+        }
+        im.scratch_vertices.reserve(vertices);
+        im.scratch_indices.reserve(indices);
+    }
     for (const PrelitMesh& m : frame.prelit) {
         PrelitDraw d;
         d.first = static_cast<std::uint32_t>(im.scratch_indices.size());
@@ -1588,13 +1598,20 @@ Result<void> SceneRenderer::prepare(CommandList& cmd, const Frame& frame) {
         d.geom_ofs_y = m.geom_ofs_y;
         d.see_through = m.see_through;
         const std::uint32_t base = static_cast<std::uint32_t>(im.scratch_vertices.size());
-        for (const PrelitVertex& v : m.vertices) {
-            d.bounds.add(v.x, v.y, v.z);
-            const auto fade = static_cast<std::uint8_t>(std::clamp(m.fade, 0.0f, 1.0f) * 255.0f + 0.5f);
-            im.scratch_vertices.push_back(
-                {v.x, v.y, v.z, 0, 0, 0, v.u, v.v, v.r, v.g, v.b, fade, {v.box_u0, v.box_v0, v.box_u1, v.box_v1}});
-        }
-        for (std::uint32_t i : m.indices) im.scratch_indices.push_back(base + i);
+        const auto fade = static_cast<std::uint8_t>(std::clamp(m.fade, 0.0f, 1.0f) * 255.0f + 0.5f);
+        for (const PrelitVertex& v : m.vertices) d.bounds.add(v.x, v.y, v.z);
+        im.scratch_vertices.resize(base + m.vertices.size());
+        parallel_ranges(m.vertices.size(), 8192, [&](std::size_t begin, std::size_t end) {
+            for (std::size_t i = begin; i < end; ++i) {
+                const PrelitVertex& v = m.vertices[i];
+                im.scratch_vertices[base + i] = {v.x, v.y, v.z, 0, 0, 0, v.u, v.v, v.r, v.g, v.b, fade,
+                                                 {v.box_u0, v.box_v0, v.box_u1, v.box_v1}};
+            }
+        });
+        im.scratch_indices.resize(d.first + m.indices.size());
+        parallel_ranges(m.indices.size(), 32768, [&](std::size_t begin, std::size_t end) {
+            for (std::size_t i = begin; i < end; ++i) im.scratch_indices[d.first + i] = base + m.indices[i];
+        });
         d.count = static_cast<std::uint32_t>(m.indices.size());
         if (upscale != UpscaleMode::Off) {
             const bool patched = !m.isolated && m.patch_normals.size() == m.vertices.size();
@@ -2384,8 +2401,11 @@ void SceneRenderer::ray_scene(const Frame& frame, rhi::RayScene* out, RayHistory
         RayHistory::Posed& kept = history->posed.emplace_back();
         kept.texture_key = m.texture_key;
         kept.indices = m.indices.size();
-        kept.vertices.reserve(m.vertices.size());
-        for (const PrelitVertex& v : m.vertices) kept.vertices.push_back({v.x, v.y, v.z});
+        kept.vertices.resize(m.vertices.size());
+        parallel_ranges(m.vertices.size(), 8192, [&](std::size_t begin, std::size_t end) {
+            for (std::size_t v = begin; v < end; ++v)
+                kept.vertices[v] = {m.vertices[v].x, m.vertices[v].y, m.vertices[v].z};
+        });
         auto same = [&](std::size_t j) {
             const RayHistory::Posed& b = before.posed[j];
             return !used[j] && b.texture_key == m.texture_key && b.indices == m.indices.size() &&
@@ -2398,14 +2418,15 @@ void SceneRenderer::ray_scene(const Frame& frame, rhi::RayScene* out, RayHistory
         }
         const bool found = at < before.posed.size();
         if (found) used[at] = true;
-        for (std::size_t v = 0; v < m.vertices.size(); ++v) {
-            if (found) {
+        const std::size_t first = posed_before.size();
+        posed_before.resize(first + m.vertices.size(), {0.0f, 0.0f, 0.0f, 0.0f});
+        if (!found) continue;
+        parallel_ranges(m.vertices.size(), 8192, [&](std::size_t begin, std::size_t end) {
+            for (std::size_t v = begin; v < end; ++v) {
                 const auto& b = before.posed[at].vertices[v];
-                posed_before.push_back({b[0], b[1], b[2], 1.0f});
-            } else {
-                posed_before.push_back({0.0f, 0.0f, 0.0f, 0.0f});
+                posed_before[first + v] = {b[0], b[1], b[2], 1.0f};
             }
-        }
+        });
     }
     // The posed meshes of this frame, already in view space: one structure rebuilt every frame.
     if (!im.prelit_vertices || !im.prelit_indices || im.scratch_indices.empty()) return;
