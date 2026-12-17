@@ -17,6 +17,7 @@
 #include <string>
 #include <unordered_set>
 #include "render/gpu/render_state.h"
+#include "render/scene/ground_relief.h"
 #include "render/scene/model_upscale.h"
 
 namespace sh::scene {
@@ -165,6 +166,7 @@ void fill_light_tiles(LightBlock& b, const std::array<float, 4>& proj) {
 
 
 constexpr std::string_view kVsBlocks[] = {"SceneVs", "WorldFog"};
+constexpr std::string_view kGroundBlocks[] = {"SceneVs", "WorldFog", "SceneGround"};
 constexpr std::string_view kFsBlocks[] = {"FsFrame", "WorldFog", "SceneMaterial", "SceneFrame"};
 constexpr std::string_view kFsSamplers[] = {"s_tex",       "s_shadow", "s_shadowTint", "s_reflect", "s_rtShadow",
                                             "s_rtReflect", "s_rtGi",   "s_sunShadow",  "s_fogRamp"};
@@ -279,6 +281,18 @@ struct DrawCull {
     }
 };
 
+// The distance from the eye to the box `box` placed by `mv` (a turn and a shift, column-major); at most the true one.
+float distance_to(const Bounds& box, const std::array<float, 16>& mv) {
+    float d2 = 0.0f;
+    for (std::size_t c = 0; c < 3; ++c) {
+        // The eye in mesh space: the turn undone.
+        const float eye = -(mv[c * 4] * mv[12] + mv[c * 4 + 1] * mv[13] + mv[c * 4 + 2] * mv[14]);
+        const float d = std::max({box.lo[c] - eye, eye - box.hi[c], 0.0f});
+        d2 += d * d;
+    }
+    return std::sqrt(d2);
+}
+
 struct GpuCell {
     std::shared_ptr<const CellMesh> mesh;
     BufferH vertices, indices;
@@ -313,9 +327,32 @@ struct GpuCell {
     Bounds bounds;
     std::vector<Bounds> range_bounds;
     std::vector<std::vector<Chunk>> range_chunks;
+    // Ground relief of a map cell (ground_relief.h), made on first use: an index buffer over the cell's own vertices with,
+    // per range, the triangles that are no floor, then the floors as they are, then the floors' pieces as patches.
+    // No buffers when the cell has no floor; up_ranges then leaves the floors out.
+    struct GroundChunk {
+        Chunk plain;                                // the floors as they are
+        std::uint32_t first = 0, count = 0;         // their pieces: indices
+        std::uint32_t patch = 0;                    // the first piece's record
+    };
+    struct GroundRange {
+        std::vector<Chunk> rest;
+        std::vector<GroundChunk> floors;
+    };
+    bool ground_tried = false;
+    BufferH ground_indices, ground_patches, ground_faces;
+    std::vector<GroundRange> ground_ranges;
+    std::vector<std::int32_t> ground_face_of;  // per triangle of the ranges in order: not below 0 = a floor
+};
+
+// std140 SceneGround of scene_ground.glsl.
+struct GroundBlock {
+    std::array<float, 4> depth{};
+    std::array<float, 4> cut{};
 };
 
 constexpr std::uint32_t kChunkTriangles = 64;
+constexpr std::size_t kGroundChunkTriangles = 24;  // floors are left out by their distance too, so in shorter runs
 
 // A texture whose picture exists but whose device upload failed. Such a failure is the device's state at that moment
 // (memory, an error another renderer on the shared context left pending), not the picture's, so it is tried again
@@ -375,6 +412,12 @@ struct SceneRenderer::Impl {
     PipelineDesc descs[kPipelineKinds][kBlendCount];
     PipelineDesc caster_desc, caster_tint_desc;
     std::unique_ptr<ModelUpscaler> upscale;
+    // Ground relief (ground_relief.h): the shaders are made when the setting is first on, a pipeline per cull kind and
+    // again per wireframe.
+    ShaderH ground_fs, ground_tesc, ground_tese;
+    PipelineH ground_pipelines[2][kPipelineKinds];
+    bool ground_tried = false;
+    int ground_mode = 0;  // this frame's ground_relief; 0 where the device cannot
     BufferH prelit_patch_normals;
     std::uint32_t prelit_patch_cap = 0;
     std::vector<std::array<float, 4>> scratch_patch_normals;
@@ -479,7 +522,8 @@ struct SceneRenderer::Impl {
     }
 
     void release(GpuCell& c) {
-        for (BufferH b : {c.vertices, c.indices, c.patch_normals, c.up_vertices, c.up_indices})
+        for (BufferH b : {c.vertices, c.indices, c.patch_normals, c.up_vertices, c.up_indices, c.ground_indices,
+                          c.ground_patches, c.ground_faces})
             if (b) device.destroy(b);
     }
 
@@ -609,6 +653,11 @@ struct SceneRenderer::Impl {
         if (nearest_clamp) device.destroy(nearest_clamp);
         if (linear) device.destroy(linear);
         if (nearest) device.destroy(nearest);
+        for (auto& row : ground_pipelines)
+            for (PipelineH p : row)
+                if (p) device.destroy(p);
+        for (ShaderH s : {ground_fs, ground_tesc, ground_tese})
+            if (s) device.destroy(s);
         if (vs) device.destroy(vs);
         if (fs) device.destroy(fs);
         if (fs_exact) device.destroy(fs_exact);
@@ -811,6 +860,175 @@ struct SceneRenderer::Impl {
         cmd.uploadBuffer(g.patch_normals, 0, std::as_bytes(std::span(pn)));
     }
 
+    // The ground_relief setting as this device can draw it; makes the shaders the first time.
+    int ground_relief_mode() {
+        const int want = std::clamp(sh::render::graphics().ground_relief, 0, 2);
+        if (want == 0 || device.backend() != Backend::Vulkan || !device.caps().tessellation ||
+            !device.caps().storageBuffers)
+            return 0;
+        if (!ground_tried) {
+            ground_tried = true;
+            auto make = [&](ShaderStage stage, const embedded::Shader& src, std::string_view name, ShaderH& out) {
+                ShaderDesc d;
+                d.stage = stage;
+                d.spirv = src.spirv;
+                d.name = name;
+                if (stage == ShaderStage::Fragment) {
+                    d.samplerNames = kFsSamplers;
+                    d.uniformBlockNames = kFsBlocks;
+                } else {
+                    d.uniformBlockNames = kGroundBlocks;
+                    d.storageBuffers = 2;
+                }
+                auto s = device.createShader(d);
+                if (!s) {
+                    log(1, "[SCENE] ground relief: " + std::string(name) + ": " + s.error());
+                    return false;
+                }
+                out = s.value();
+                return true;
+            };
+            const bool ok =
+                make(ShaderStage::Fragment, shaders::sceneFragGround(), "scene.frag ground", ground_fs) &&
+                make(ShaderStage::TessControl, shaders::sceneGroundTesc(), "scene_ground.tesc", ground_tesc) &&
+                make(ShaderStage::TessEval, shaders::sceneGroundTese(), "scene_ground.tese", ground_tese);
+            for (int kind = 0; ok && kind < kPipelineKinds; ++kind) {
+                PipelineDesc p = descs[kind][0];
+                p.fragmentShader = ground_fs;
+                p.tessControlShader = ground_tesc;
+                p.tessEvalShader = ground_tese;
+                p.patchControlPoints = 3;
+                for (int wire = 0; wire < 2; ++wire) {
+                    p.wireframe = wire != 0;
+                    p.name = wire ? "scene ground wireframe" : "scene ground";
+                    if (auto made = device.createPipeline(p)) ground_pipelines[wire][kind] = made.value();
+                    else log(1, "[SCENE] ground relief: " + made.error());
+                }
+            }
+        }
+        return ground_pipelines[0][kCullBack] ? want : 0;
+    }
+
+    // Splits the cell into floors and the rest and cuts the floors (ground_mesh). Unlike model upscaling this holds for a
+    // mod's cells too: the shape of the polygons stays, the relief is the picture's.
+    void make_cell_ground(CommandList& cmd, GpuCell& g) {
+        g.ground_tried = true;
+        const CellMesh& m = *g.mesh;
+        std::vector<GroundTriangle> tris;
+        std::vector<std::size_t> material_of;
+        std::map<std::pair<std::string, int>, int> pictures;
+        for (const CellRange& r : m.ranges) {
+            const auto mat = static_cast<std::size_t>(r.material);
+            int picture = -1;
+            if (mat < m.materials.size() && !m.materials[mat].texture.empty() && m.materials[mat].unpictured.empty() &&
+                !m.materials[mat].semi_transparent)
+                picture = pictures
+                              .try_emplace({m.materials[mat].texture, m.materials[mat].palette},
+                                           static_cast<int>(pictures.size()))
+                              .first->second;
+            for (std::uint32_t t = 0; t + 2 < r.count; t += 3) {
+                const std::uint32_t* ix = &m.indices[r.first + t];
+                tris.push_back({{ix[0], ix[1], ix[2]}, picture, r.layer > 0});
+                material_of.push_back(mat);
+            }
+        }
+        std::map<std::pair<int, std::array<float, 4>>, PictureRelief> known;
+        const GroundMesh ground = ground_mesh(m.vertices, tris, [&](std::size_t t) {
+            const CellVertex& v = m.vertices[tris[t].v[0]];
+            const std::array<float, 4> box = {v.box_u0, v.box_v0, v.box_u1, v.box_v1};
+            auto [it, added] = known.try_emplace({tris[t].picture, box});
+            if (added) {
+                const CellMaterial& mat = m.materials[material_of[t]];
+                if (const auto picture = find_texture(mat.texture, mat.palette))
+                    it->second = picture_relief(*picture, box);
+            }
+            return it->second;
+        });
+        if (ground.faces.empty()) return;
+
+        std::vector<std::uint32_t> idx;
+        idx.reserve(tris.size() * 3 + ground.patches.size() * 3);
+        g.ground_ranges.assign(m.ranges.size(), {});
+        auto add = [&](std::size_t t) { idx.insert(idx.end(), tris[t].v.begin(), tris[t].v.end()); };
+        auto bound = [&](GpuCell::Chunk& c, std::size_t t) {
+            for (const std::uint32_t i : tris[t].v) c.bounds.add(m.vertices[i].x, m.vertices[i].y, m.vertices[i].z);
+            c.count += 3;
+        };
+        std::size_t t0 = 0;
+        for (std::size_t ri = 0; ri < m.ranges.size(); ++ri) {
+            const std::size_t end = t0 + m.ranges[ri].count / 3;
+            GpuCell::GroundRange& r = g.ground_ranges[ri];
+            for (std::size_t t = t0; t < end; ++t) {
+                if (ground.face_of[t] >= 0) continue;
+                if (r.rest.empty() || r.rest.back().count >= kChunkTriangles * 3)
+                    r.rest.push_back({static_cast<std::uint32_t>(idx.size()), 0, {}});
+                bound(r.rest.back(), t);
+                add(t);
+            }
+            std::vector<std::vector<std::size_t>> floors;  // per chunk: its triangles
+            for (std::size_t t = t0; t < end; ++t) {
+                if (ground.face_of[t] < 0) continue;
+                if (floors.empty() || floors.back().size() >= kGroundChunkTriangles) {
+                    floors.emplace_back();
+                    r.floors.emplace_back();
+                    r.floors.back().plain.first = static_cast<std::uint32_t>(idx.size());
+                }
+                floors.back().push_back(t);
+                bound(r.floors.back().plain, t);
+                add(t);
+            }
+            for (std::size_t c = 0; c < floors.size(); ++c) {
+                GpuCell::GroundChunk& chunk = r.floors[c];
+                // The faces of a range follow one another, and so do their pieces.
+                chunk.patch = ground.first_patch[static_cast<std::size_t>(ground.face_of[floors[c].front()])];
+                chunk.first = static_cast<std::uint32_t>(idx.size());
+                for (const std::size_t t : floors[c]) {
+                    const auto face = static_cast<std::size_t>(ground.face_of[t]);
+                    for (std::uint32_t p = ground.first_patch[face]; p < ground.first_patch[face + 1]; ++p) add(t);
+                }
+                chunk.count = static_cast<std::uint32_t>(idx.size()) - chunk.first;
+            }
+            t0 = end;
+        }
+        auto buffer = [&](BufferUsage usage, std::size_t bytes) {
+            return device.createBuffer({usage, static_cast<std::uint32_t>(bytes), "scene ground", true});
+        };
+        auto ib = buffer(BufferUsage::Index, idx.size() * 4);
+        auto pb = buffer(BufferUsage::Vertex, ground.patches.size() * sizeof(GroundPatch));
+        auto fb = buffer(BufferUsage::Vertex, ground.faces.size() * sizeof(GroundFace));
+        if (!ib || !pb || !fb) {
+            log(1, "[SCENE] ground relief of " + m.stem + ": " + (!ib ? ib.error() : !pb ? pb.error() : fb.error()));
+            if (ib) device.destroy(ib.value());
+            if (pb) device.destroy(pb.value());
+            if (fb) device.destroy(fb.value());
+            g.ground_ranges.clear();
+            return;
+        }
+        g.ground_indices = ib.value();
+        g.ground_patches = pb.value();
+        g.ground_faces = fb.value();
+        cmd.uploadBuffer(g.ground_indices, 0, std::as_bytes(std::span(idx)));
+        cmd.uploadBuffer(g.ground_patches, 0, std::as_bytes(std::span(ground.patches)));
+        cmd.uploadBuffer(g.ground_faces, 0, std::as_bytes(std::span(ground.faces)));
+        // The curved surfaces are told which triangles are floors (make_cell_patches).
+        g.ground_face_of = ground.face_of;
+    }
+
+    // The setting went on or off: the cells' floors move between the two sets of buffers.
+    void forget_ground() {
+        for (auto& [k, g] : cells) {
+            for (BufferH* b : {&g.ground_indices, &g.ground_patches, &g.ground_faces, &g.up_vertices, &g.up_indices,
+                               &g.patch_normals}) {
+                if (*b) device.destroy(*b);
+                *b = {};
+            }
+            g.ground_ranges.clear();
+            g.ground_face_of.clear();
+            g.up_ranges.clear();
+            g.ground_tried = g.patch_tried = false;
+        }
+    }
+
     // A map cell's curved surfaces (pn_surface): the water and the overlays stay flat, and so does what lies under an
     // overlay.
     void make_cell_patches(CommandList& cmd, GpuCell& g) {
@@ -832,6 +1050,10 @@ struct SceneRenderer::Impl {
             tri_list.insert(tri_list.end(), m.indices.begin() + r.first, m.indices.begin() + r.first + r.count / 3 * 3);
             flags.insert(flags.end(), r.count / 3, f);
         }
+        // Floors with ground relief are drawn by it, so nothing may bend an edge of theirs.
+        auto is_floor = [&](std::size_t t) { return t < g.ground_face_of.size() && g.ground_face_of[t] >= 0; };
+        for (std::size_t t = 0; t < flags.size(); ++t)
+            if (is_floor(t)) flags[t] |= kPnPinned;
         const PnSurface surface = pn_surface(xyz, tri_list, flags);
         if (surface.curved_count == 0) return;
 
@@ -849,12 +1071,12 @@ struct SceneRenderer::Impl {
             GpuCell::UpRange& u = g.up_ranges[ri];
             u.first = static_cast<std::uint32_t>(idx.size());
             for (std::size_t t = t0; t < t0 + n; ++t) {
-                if (surface.curved[t]) continue;
+                if (surface.curved[t] || is_floor(t)) continue;
                 idx.insert(idx.end(), tri_list.begin() + t * 3, tri_list.begin() + t * 3 + 3);
                 ++u.flat;
             }
             for (std::size_t t = t0; t < t0 + n; ++t) {
-                if (!surface.curved[t]) continue;
+                if (!surface.curved[t] || is_floor(t)) continue;
                 for (std::size_t k = 0; k < 3; ++k) {
                     idx.push_back(static_cast<std::uint32_t>(verts.size()));
                     verts.push_back(gpu_vertex(m.vertices[tri_list[t * 3 + k]]));
@@ -1284,6 +1506,19 @@ Result<void> SceneRenderer::prepare(CommandList& cmd, const Frame& frame) {
         if (auto r = im.make_cell(cmd, it->second); !r) log(1, "[SCENE] cell " + ref.stem + ": " + r.error());
     }
 
+    // Before model upscaling: the floors are no part of its surfaces.
+    const int ground = im.ground_relief_mode();
+    if ((ground > 0) != (im.ground_mode > 0)) im.forget_ground();
+    im.ground_mode = ground;
+    if (ground > 0) {
+        for (const CellRef& ref : frame.cells) {
+            auto it = im.cells.find(ref.stem);
+            if (it == im.cells.end() || !it->second.ok || it->second.ground_tried) continue;
+            // The heights' scale comes from the pictures, so they are waited for.
+            if (!it->second.textures_pending) im.make_cell_ground(cmd, it->second);
+        }
+    }
+
     const UpscaleMode upscale = im.upscale->begin_frame(sh::render::graphics().model_upscaling);
     // The map's curved surfaces: a most level per cell by the size of its curved edges at its nearest point (the
     // eye's distance to its box), the frame's patches within kUpscaleMapBudget; a far cell is drawn plain.
@@ -1303,7 +1538,7 @@ Result<void> SceneRenderer::prepare(CommandList& cmd, const Frame& frame) {
             auto it = im.cells.find(ref.stem);
             if (it == im.cells.end() || !it->second.ok) continue;
             GpuCell& g = it->second;
-            if (!g.patch_tried) im.make_cell_patches(cmd, g);
+            if (!g.patch_tried && (ground == 0 || g.ground_tried)) im.make_cell_patches(cmd, g);
             if (!g.up_vertices) continue;
             const double origin[3] = {static_cast<double>(ref.cell_x) * kCellUnits, 0.0,
                                       static_cast<double>(ref.cell_z) * kCellUnits};
@@ -1845,8 +2080,37 @@ Result<void> SceneRenderer::draw(RenderPass& pass, const Frame& frame, const Vie
             const int cell_level = ci < im.cell_levels.size() ? im.cell_levels[ci] : 0;
             const bool curved = !water_item && cell_level > 1 && g.up_vertices && g.up_ranges.size() == g.mesh->ranges.size() &&
                                 im.upscale->mode() != UpscaleMode::Off;
-            pass.bindVertexBuffer(curved ? g.up_vertices : g.vertices, 0);
-            pass.bindIndexBuffer(curved ? g.up_indices : g.indices, IndexType::U32, 0);
+            const bool ground = !water_item && im.ground_mode > 0 && g.ground_indices &&
+                                g.ground_ranges.size() == g.mesh->ranges.size();
+            auto bind_geometry = [&](bool up, bool floors) {
+                pass.bindVertexBuffer(up ? g.up_vertices : g.vertices, 0);
+                pass.bindIndexBuffer(floors ? g.ground_indices : up ? g.up_indices : g.indices, IndexType::U32, 0);
+            };
+            bind_geometry(curved, ground && !curved);
+            // The runs the fog or the light leaves in, neighbours reached by the same map lights as one draw.
+            auto draw_runs = [&](const auto& chunks, const auto& chunk_of) {
+                std::uint32_t first = 0, count = 0, lights = 0;
+                auto flush = [&] {
+                    if (count == 0) return;
+                    use_lights(lights);
+                    pass.drawIndexed(count, first, 0);
+                };
+                for (const auto& entry : chunks) {
+                    const GpuCell::Chunk* c = chunk_of(entry);
+                    if (c == nullptr || cull.out(c->bounds, vsb.model_view)) continue;
+                    const std::uint32_t mask = light_mask(c->bounds, vsb.model_view);
+                    if (count > 0 && first + count == c->first && mask == lights) {
+                        count += c->count;
+                        continue;
+                    }
+                    flush();
+                    first = c->first;
+                    count = c->count;
+                    lights = mask;
+                }
+                flush();
+            };
+            auto whole = [](const GpuCell::Chunk& c) { return &c; };
             for (std::size_t ri = 0; ri < g.mesh->ranges.size(); ++ri) {
                 const CellRange& r = g.mesh->ranges[ri];
                 const CellMaterial& m = g.mesh->materials[static_cast<std::size_t>(r.material)];
@@ -1879,28 +2143,45 @@ Result<void> SceneRenderer::draw(RenderPass& pass, const Frame& frame, const Vie
                 bind(im.pick(kind, b, wire));
                 material(static_cast<float>(b), static_cast<bool>(tex), tex, texels, false, is_water);
                 ++stats_.cell_draws;
+                if (ground && !g.ground_ranges[ri].floors.empty()) {
+                    // The floors: plain where the relief has faded out and in the shadow maps (the light is worked out
+                    // on the flat floor), as patches near the eye.
+                    const std::vector<GpuCell::GroundChunk>& floors = g.ground_ranges[ri].floors;
+                    auto in_reach = [&](const GpuCell::GroundChunk& c) {
+                        return !casters && distance_to(c.plain.bounds, vsb.model_view) < kGroundFadeEnd;
+                    };
+                    if (curved) bind_geometry(false, true);
+                    draw_runs(floors, [&](const GpuCell::GroundChunk& c) { return in_reach(c) ? nullptr : &c.plain; });
+                    bool patches = false;
+                    for (const GpuCell::GroundChunk& c : floors) {
+                        if (!in_reach(c) || cull.out(c.plain.bounds, vsb.model_view)) continue;
+                        if (!patches) {
+                            patches = true;
+                            const PipelineH wired = wire ? im.ground_pipelines[1][kind] : PipelineH{};
+                            bind(wired ? wired : im.ground_pipelines[0][kind]);
+                            material(static_cast<float>(b), static_cast<bool>(tex), tex, texels, false, is_water);
+                            pass.bindStorageBuffer(0, g.ground_patches, 0);
+                            pass.bindStorageBuffer(1, g.ground_faces, 0);
+                            pass.beginTimedSection("ground");
+                        }
+                        use_lights(light_mask(c.plain.bounds, vsb.model_view));
+                        GroundBlock block;
+                        const auto mode = static_cast<std::size_t>(im.ground_mode);
+                        block.depth = {kGroundDepth[mode], kGroundFadeStart, kGroundFadeEnd, kGroundShade[mode]};
+                        block.cut = {static_cast<float>(frame.h) * im.px_per_unit, 1.0f / kGroundTargetPixels,
+                                     kGroundLeastPiece, static_cast<float>(c.patch)};
+                        pass.pushUniforms(ShaderStage::Vertex, 2, std::as_bytes(std::span(&block, 1)));
+                        pass.drawIndexed(c.count, c.first, 0);
+                    }
+                    if (patches) {
+                        pass.endTimedSection();
+                        bind(im.pick(kind, b, wire));
+                        material(static_cast<float>(b), static_cast<bool>(tex), tex, texels, false, is_water);
+                    }
+                    if (curved) bind_geometry(true, false);
+                }
                 if (!curved) {
-                    // The runs the fog or the light leaves in, neighbours reached by the same map lights as one draw.
-                    std::uint32_t first = 0, count = 0, lights = 0;
-                    for (const GpuCell::Chunk& c : g.range_chunks[ri]) {
-                        if (cull.out(c.bounds, vsb.model_view)) continue;
-                        const std::uint32_t mask = light_mask(c.bounds, vsb.model_view);
-                        if (count > 0 && first + count == c.first && mask == lights) {
-                            count += c.count;
-                            continue;
-                        }
-                        if (count > 0) {
-                            use_lights(lights);
-                            pass.drawIndexed(count, first, 0);
-                        }
-                        first = c.first;
-                        count = c.count;
-                        lights = mask;
-                    }
-                    if (count > 0) {
-                        use_lights(lights);
-                        pass.drawIndexed(count, first, 0);
-                    }
+                    draw_runs(ground ? g.ground_ranges[ri].rest : g.range_chunks[ri], whole);
                     continue;
                 }
                 const GpuCell::UpRange& u = g.up_ranges[ri];

@@ -694,6 +694,23 @@ void register_model_upscaling(sh::menu::Registry& reg) {
     reg.native_enabled("setting.model_upscaling", []() { return upscale_available() > 0; });
 }
 
+// Ground relief (RENDER.md section 7.17): the floors tessellated by their pictures, where the GPU can.
+void register_ground_relief(sh::menu::Registry& reg) {
+    static constexpr const char* kNames[] = {"off", "soft", "strong"};
+    sh::menu::NativeSetting relief;
+    relief.step = [](int dir) {
+        if (upscale_available() == 0) return;
+        sh::ui::pc_settings::set_int(
+            "ground_relief", pr::step_choice(std::clamp(sh::config::settings().groundRelief, 0, 2), 3, dir));
+    };
+    relief.text = []() { return value_label(kNames[std::clamp(sh::config::settings().groundRelief, 0, 2)]); };
+    relief.texts = value_labels({"off", "soft", "strong"});
+    relief.help = []() -> std::string {
+        return upscale_available() > 0 ? "" : "ui.options.model_upscaling.no_tessellation";
+    };
+    reg.native_setting("setting.ground_relief", std::move(relief));
+    reg.native_enabled("setting.ground_relief", []() { return upscale_available() > 0; });
+}
 
 void register_texture_upscale(sh::menu::Registry& reg) {
     sh::menu::NativeSetting upscale;
@@ -770,6 +787,7 @@ void register_renderer(sh::menu::Registry& reg) {
         }
     });
     register_model_upscaling(reg);
+    register_ground_relief(reg);
 }
 
 void register_interface(sh::menu::Registry& reg)

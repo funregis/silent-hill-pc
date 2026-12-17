@@ -13,7 +13,8 @@ file(READ "${_scene_vert}" _scene_lib)
 string(REGEX REPLACE "^#version[^\n]*\n" "" _scene_lib "${_scene_lib}")
 file(CONFIGURE OUTPUT "${_scene_gen}/scene_lib.glsl" CONTENT "${_scene_lib}" @ONLY)
 set(_scene_includes "${_scene_gen}/scene_lib.glsl" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/scene_pn.glsl"
-                    "${CMAKE_CURRENT_SOURCE_DIR}/shaders/scene_pn_data.glsl")
+                    "${CMAKE_CURRENT_SOURCE_DIR}/shaders/scene_pn_data.glsl"
+                    "${CMAKE_CURRENT_SOURCE_DIR}/shaders/scene_ground.glsl")
 # file:symbol:variant. A variant is the same source compiled with one more define (the GL backend adds it to the
 # text itself, scene_renderer.cpp); "-" is the plain shader. The scene_pn stages exist on the native Vulkan backend
 # only (RENDER.md section 7.11); task and mesh shaders need SPIR-V 1.4, hence Vulkan 1.2. SH_SCENE_QUAD uses subgroup
@@ -23,7 +24,9 @@ foreach(_pair IN ITEMS "scene.vert:sceneVert:-" "scene.frag:sceneFrag:-"
                        "scene.frag:sceneFragQuadRaster:SH_SCENE_QUAD_RASTER"
                        "scene.vert:sceneVertPn:SH_SCENE_PN"
                        "scene_pn.tesc:scenePnTesc:-" "scene_pn.tese:scenePnTese:-" "scene_pn.task:scenePnTask:-"
-                       "scene_pn.mesh:scenePnMesh:-")
+                       "scene_pn.mesh:scenePnMesh:-"
+                       "scene.frag:sceneFragGround:SH_SCENE_GROUND"
+                       "scene_ground.tesc:sceneGroundTesc:-" "scene_ground.tese:sceneGroundTese:-")
     string(REPLACE ":" ";" _pair "${_pair}")
     list(GET _pair 0 _file)
     list(GET _pair 1 _symbol)
@@ -58,7 +61,7 @@ foreach(_pair IN ITEMS "scene.vert:sceneVert:-" "scene.frag:sceneFrag:-"
     list(APPEND _scene_shader_sources "${_cpp}")
 endforeach()
 
-add_library(sh_scene STATIC area_cells.cpp fog_cutoff.cpp frame_blend.cpp item_model.cpp materials.cpp model_upscale.cpp preview.cpp scene_renderer.cpp scene_store.cpp surface_query.cpp ${_scene_shader_sources})
+add_library(sh_scene STATIC area_cells.cpp fog_cutoff.cpp frame_blend.cpp ground_relief.cpp item_model.cpp materials.cpp model_upscale.cpp preview.cpp scene_renderer.cpp scene_store.cpp surface_query.cpp ${_scene_shader_sources})
 target_compile_features(sh_scene PUBLIC cxx_std_20)
 target_include_directories(sh_scene PUBLIC ${PROJECT_SOURCE_DIR}/src)
 target_link_libraries(sh_scene PUBLIC sh_rhi_gl sh_gltf sh_png sh_common)

@@ -14,6 +14,11 @@
 #define SH_SCENE_EXACT_DEPTH 1
 #endif
 #endif
+// SH_SCENE_GROUND (native Vulkan, scene_ground.tese): a floor pressed in by its relief. v_viewpos is the point of the flat
+// floor, so light and shadows are those of the plain floor; v_ground leads to the drawn one.
+#ifdef SH_SCENE_GROUND
+#define SH_SCENE_EXACT_DEPTH 1
+#endif
 #ifdef SH_SCENE_QUAD
 #extension GL_KHR_shader_subgroup_quad : require
 #endif
@@ -38,6 +43,9 @@ SH_VARYING(11) in vec4 v_lamp;       // the point light rule's normal (view spac
 #ifdef SH_SCENE_EXACT_DEPTH
 SH_VARYING(5) in float v_depth;
 SH_VARYING(6) flat in vec2 v_setback;
+#endif
+#ifdef SH_SCENE_GROUND
+SH_VARYING(12) in vec4 v_ground;  // xyz: from v_viewpos to the drawn point, w: how much the lights see of the relief
 #endif
 
 layout(location = 0) out vec4 fragColor;
@@ -90,7 +98,21 @@ SH_SAMPLER(4) uniform sampler2D s_rtShadow;
 SH_SAMPLER(5) uniform sampler2D s_rtReflect;
 SH_SAMPLER(6) uniform sampler2D s_rtGi;
 
-bool RtHere(vec4 r) { return r.a > 0.0 && abs(r.a - v_viewpos.z) <= 2.0 + 0.004 * v_viewpos.z; }
+#ifdef SH_SCENE_GROUND
+// The rays saw the flat floor: the view z where this pixel's own ray meets it (main sets it; needs derivatives).
+float g_rtZ = 0.0;
+float FlatFloorZ() {
+    vec3 n = cross(dFdx(v_viewpos), dFdy(v_viewpos));
+    vec3 drawn = v_viewpos + v_ground.xyz;
+    float d = dot(n, drawn);
+    return abs(d) > 1e-9 ? drawn.z * clamp(dot(n, v_viewpos) / d, 0.5, 1.0) : v_viewpos.z;
+}
+#define SH_RT_Z g_rtZ
+#else
+#define SH_RT_Z v_viewpos.z
+#endif
+
+bool RtHere(vec4 r) { return r.a > 0.0 && abs(r.a - SH_RT_Z) <= 2.0 + 0.004 * SH_RT_Z; }
 // The rays of a pixel in a gap between two map faces (the seam lines drawn over it, 6.5) or on a face's very edge
 // went past this surface, so its result is another surface's: the nearest pixel traced for this one stands in, or
 // the gap would stay unlit, a dark line across ground the sun or a lamp lights.
@@ -899,6 +921,14 @@ float HeightAt(vec2 q, vec2 lo, vec2 hi, ivec2 size, float centre) {
     return cov > 0.01 ? mix(centre, sum / cov, min(cov, 1.0)) : centre;
 }
 
+float ReliefStrength() {
+#ifdef SH_SCENE_GROUND
+    return max(u_modes.x, v_ground.w);
+#else
+    return u_modes.x;
+#endif
+}
+
 vec3 ReliefNormal(vec3 p, vec3 N, vec3 albedo) {
     ivec2 isz = textureSize(s_tex, 0);
     vec2 size = vec2(isz);
@@ -919,7 +949,7 @@ vec3 ReliefNormal(vec3 p, vec3 N, vec3 albedo) {
     float d = HeightAt(q - vec2(0.0, stride), lo, hi, isz, centre);
     float u = HeightAt(q + vec2(0.0, stride), lo, hi, isz, centre);
     vec2 slope = clamp(vec2((r - l) / (r + l + 0.12), (u - d) / (u + d + 0.12)), vec2(-0.6), vec2(0.6));
-    return normalize(N - (tu / lu * slope.x + tv / lv * slope.y) * (u_modes.x * fade));
+    return normalize(N - (tu / lu * slope.x + tv / lv * slope.y) * (ReliefStrength() * fade));
 }
 
 // scene.vert's point light rule (SceneVertexColor, mode 1) at the pixel p with the rule's normal n: the colour a vertex
@@ -997,6 +1027,9 @@ void main() {
     }
     gl_FragDepth = clamp(depth, 0.0, 1.0);
 #endif
+#ifdef SH_SCENE_GROUND
+    g_rtZ = FlatFloorZ();
+#endif
     int blend = int(u_mat.x + 0.5);
     // The water's texels are its picture (scene.h WaterPicture).
     bool water = u_mat.y > 1.5;
@@ -1053,7 +1086,7 @@ void main() {
     }
 
     // The normals the lights see: the plain one, and the one the picture's relief tilts.
-    bool relief = u_modes.x > 0.0 && u_mat.y > 0.5 && !water && !isolated && v_box.z >= v_box.x && v_seam.w < 0.5;
+    bool relief = ReliefStrength() > 0.0 && u_mat.y > 0.5 && !water && !isolated && v_box.z >= v_box.x && v_seam.w < 0.5;
     vec3 flatN = vec3(0.0, 0.0, -1.0), reliefN = flatN;
     if (relief) {
         flatN = SurfaceNormal(v_viewpos);

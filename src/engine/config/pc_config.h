@@ -101,6 +101,7 @@ struct Settings {
     int rtGi;              // ray_tracing: one bounce of the flashlight, darkness kept (RENDER.md section 11)
     int rtLights;          // ray_tracing: the map's lights and sun, GGX specular (RENDER.md section 10)
     int surfaceRelief;     // the lights see the relief drawn in the map's pictures (RENDER.md section 10)
+    int groundRelief;      // renderer = vulkan: the map's floors tessellated by their pictures (RENDER.md 7.17)
     int extraLights;       // lights.json lamps marked "extra", every renderer (RENDER.md 7.16)
     int postProcess;
     int fxaa;

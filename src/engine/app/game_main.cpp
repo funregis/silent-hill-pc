@@ -547,6 +547,7 @@ void apply_settings_before_window() {
     graphics.rt_gi = sh::config::settings().rtGi;
     graphics.rt_lights = sh::config::settings().rtLights;
     graphics.surface_relief = sh::config::settings().surfaceRelief;
+    graphics.ground_relief = sh::config::settings().groundRelief;
     graphics.extra_lights = sh::config::settings().extraLights;
     SH_LOG_INFO(RENDER, "renderer: %s", sh::config::settings().renderer);
     // The props left in the world pass test against the scene's own depth.

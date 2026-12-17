@@ -238,6 +238,7 @@ define_group("textures", {
     only(setting("msaa"), { key = "renderer", none = { "vulkan" } }),
     setting("texture_filter"),
     desktop(vulkan(setting("model_upscaling"))),
+    desktop(vulkan(setting("ground_relief"))),
     desktop(setting("texture_upscale")),
     desktop(only({
         kind = "info", id = "texture_upscale.warning", small = true, cut = "wrap", value_tone = "warning",

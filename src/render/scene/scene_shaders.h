@@ -24,6 +24,10 @@ Shader scenePnTesc();
 Shader scenePnTese();
 Shader scenePnTask();
 Shader scenePnMesh();
+// Ground relief (ground_relief.h), native Vulkan only: scene.frag with SH_SCENE_GROUND and the tessellation stages.
+Shader sceneFragGround();
+Shader sceneGroundTesc();
+Shader sceneGroundTese();
 
 }  // namespace sh::rhi::embedded
 

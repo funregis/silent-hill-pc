@@ -1952,9 +1952,13 @@ VkDescriptorSetLayout VulkanDevice::setLayout(SetKind kind, std::uint32_t count)
     const std::uint64_t key = (std::uint64_t{kind} << 32) | count;
     if (auto it = setLayouts_.find(key); it != setLayouts_.end()) return it->second;
     const bool sampler = kind == kVertexSamplers || kind == kFragmentSamplers;
-    const VkShaderStageFlags stage = (kind == kFragmentSamplers || kind == kFragmentUniforms)
-                                         ? VkShaderStageFlags{VK_SHADER_STAGE_FRAGMENT_BIT}
-                                         : preRasterStages_;
+    // The tessellation stages may read the draw's own pictures too (scene_ground.tese takes a floor's heights there).
+    const VkShaderStageFlags stage =
+        kind == kFragmentUniforms ? VkShaderStageFlags{VK_SHADER_STAGE_FRAGMENT_BIT}
+        : kind == kFragmentSamplers
+            ? VkShaderStageFlags{VK_SHADER_STAGE_FRAGMENT_BIT} |
+                  (tessellation_ ? VkShaderStageFlags{VK_SHADER_STAGE_TESSELLATION_EVALUATION_BIT} : 0)
+            : preRasterStages_;
     std::vector<VkDescriptorSetLayoutBinding> bindings(count);
     for (std::uint32_t i = 0; i < count; ++i) {
         bindings[i].binding = i;
@@ -2569,7 +2573,7 @@ bool layoutUse(VkImageLayout layout, bool src, VkPipelineStageFlags2* stage, VkA
                     : VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
             return true;
         case VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL:
-            *stage = VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT |
+            *stage = VK_PIPELINE_STAGE_2_PRE_RASTERIZATION_SHADERS_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT |
                      VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
             *access = src ? VK_ACCESS_2_NONE : VK_ACCESS_2_SHADER_SAMPLED_READ_BIT;
             return true;

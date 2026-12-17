@@ -59,6 +59,7 @@ const IntSetting kInts[] = {
     {"bullet_decals", &sh::config::settings().bulletDecals, nullptr, false, Apply::None},
     {"surface_relief", &sh::config::settings().surfaceRelief, &sh::render::graphics().surface_relief, false,
      Apply::None},
+    {"ground_relief", &sh::config::settings().groundRelief, &sh::render::graphics().ground_relief, false, Apply::None},
     {"extra_lights", &sh::config::settings().extraLights, &sh::render::graphics().extra_lights, false, Apply::None},
     {"ambient_occlusion", &sh::config::settings().ambientOcclusion, &sh::render::atmosphere().ambient_occlusion, false,
      Apply::None},

@@ -252,6 +252,7 @@ inline constexpr Setting kSettings[] = {
     keys::flag("rt_gi", &keys::C::rtGi, 0, "ray_tracing: one bounce of the flashlight"),
     keys::flag("rt_lights", &keys::C::rtLights, 0, "ray_tracing: map lights, sun and specular highlights"),
     keys::whole("surface_relief", &keys::C::surfaceRelief, 0, 0, 2, "relief of the map's pictures under the lights"),
+    keys::whole("ground_relief", &keys::C::groundRelief, 0, 0, 2, "renderer = vulkan: floors tessellated by their pictures"),
     keys::flag("extra_lights", &keys::C::extraLights, 0, "lamps placed by hand where the rooms show fixtures"),
     keys::whole("post_process", &keys::C::postProcess, 0, 0, INT_MAX, "post-process filter, 0 = off"),
     keys::flag("fxaa", &keys::C::fxaa, 0, "FXAA edge smoothing"),
