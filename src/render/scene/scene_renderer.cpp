@@ -1599,7 +1599,17 @@ Result<void> SceneRenderer::prepare(CommandList& cmd, const Frame& frame) {
         d.see_through = m.see_through;
         const std::uint32_t base = static_cast<std::uint32_t>(im.scratch_vertices.size());
         const auto fade = static_cast<std::uint8_t>(std::clamp(m.fade, 0.0f, 1.0f) * 255.0f + 0.5f);
-        for (const PrelitVertex& v : m.vertices) d.bounds.add(v.x, v.y, v.z);
+        d.bounds = parallel_gather<Bounds>(
+            m.vertices.size(), 8192,
+            [&](std::size_t begin, std::size_t end) {
+                Bounds part;
+                for (std::size_t i = begin; i < end; ++i) part.add(m.vertices[i].x, m.vertices[i].y, m.vertices[i].z);
+                return part;
+            },
+            [](Bounds& all, const Bounds& part) {
+                all.add(part.lo[0], part.lo[1], part.lo[2]);
+                all.add(part.hi[0], part.hi[1], part.hi[2]);
+            });
         im.scratch_vertices.resize(base + m.vertices.size());
         parallel_ranges(m.vertices.size(), 8192, [&](std::size_t begin, std::size_t end) {
             for (std::size_t i = begin; i < end; ++i) {

@@ -674,39 +674,58 @@ void end(Instance& in, void* /*ot: the world layer*/, int shift, bool hide_head)
             shade(in, in.light[db], m.normal[v], rgb);
         }
     };
-    float min_z = 1e30f, max_z = 0.0f;
-    bool whole = true;
-    const auto measure = [&](std::size_t v) {
+    // How deep the posed vertices reach, and whether all of them could be posed.
+    struct Reach {
+        float min_z = 1e30f, max_z = 0.0f;
+        bool whole = true;
+    };
+    const auto measure = [&](Reach& reach, std::size_t v) {
+        pose_vertex(v);
         if (!s.ok[v]) {
-            whole = false;
+            reach.whole = false;
             return;
         }
         const float z = s.xyz[v * 3 + 2];
-        min_z = z < min_z ? z : min_z;
-        max_z = z > max_z ? z : max_z;
+        reach.min_z = z < reach.min_z ? z : reach.min_z;
+        reach.max_z = z > reach.max_z ? z : reach.max_z;
     };
+    const auto join = [](Reach& all, const Reach& one) {
+        all.min_z = one.min_z < all.min_z ? one.min_z : all.min_z;
+        all.max_z = one.max_z > all.max_z ? one.max_z : all.max_z;
+        all.whole = all.whole && one.whole;
+    };
+    Reach reach;
     if (m.from_mod) {
         // The parts not shown cost nothing: a detailed model may carry several heads or hands for one to be seen.
         for (const Group& g : m.groups) {
             if (!shown(in, g)) continue;
-            sh::parallel_ranges(g.verts.size(), kPoseGrain, [&](std::size_t begin, std::size_t end) {
-                for (std::size_t i = begin; i < end; ++i) pose_vertex(static_cast<std::size_t>(g.verts[i]));
-            });
-            for (int v : g.verts) measure(static_cast<std::size_t>(v));
+            join(reach, sh::parallel_gather<Reach>(
+                            g.verts.size(), kPoseGrain,
+                            [&](std::size_t begin, std::size_t end) {
+                                Reach one;
+                                for (std::size_t i = begin; i < end; ++i)
+                                    measure(one, static_cast<std::size_t>(g.verts[i]));
+                                return one;
+                            },
+                            join));
         }
     } else {
-        const std::size_t count = m.skin->vertices.size();
-        sh::parallel_ranges(count, kPoseGrain, [&](std::size_t begin, std::size_t end) {
-            for (std::size_t v = begin; v < end; ++v) pose_vertex(v);
-        });
-        for (std::size_t v = 0; v < count; ++v) measure(v);
+        reach = sh::parallel_gather<Reach>(
+            m.skin->vertices.size(), kPoseGrain,
+            [&](std::size_t begin, std::size_t end) {
+                Reach one;
+                for (std::size_t v = begin; v < end; ++v) measure(one, v);
+                return one;
+            },
+            join);
     }
+    const float min_z = reach.min_z, max_z = reach.max_z;
     if (max_z <= 0.0f) {
         return;
     }
     sh::frame::state().note_item_depth(static_cast<unsigned>(max_z));
     const int bucket = kOtBase + ((static_cast<int>(min_z) >> shift) >> 2);
-    submit(in, m, hide_head, whole, world_order_key(bucket));
+    submit(in, m, hide_head, reach.whole, world_order_key(bucket));
 }
 
 }  // namespace

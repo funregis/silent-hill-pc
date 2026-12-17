@@ -146,12 +146,20 @@ Vec3 eye(const Camera& c) { return Back(c).eye(); }
 Vec3 world_of(const Back& c, const PrelitVertex& v) { return c.point({v.x, v.y, v.z}); }
 
 Vec3 centre(const Back& c, const PrelitMesh& m) {
-    Vec3 sum{0, 0, 0};
-    for (const PrelitVertex& v : m.vertices) {
-        sum[0] += v.x;
-        sum[1] += v.y;
-        sum[2] += v.z;
-    }
+    const Vec3 sum = parallel_gather<Vec3>(
+        m.vertices.size(), 8192,
+        [&](std::size_t begin, std::size_t end) {
+            Vec3 part{0, 0, 0};
+            for (std::size_t i = begin; i < end; ++i) {
+                part[0] += m.vertices[i].x;
+                part[1] += m.vertices[i].y;
+                part[2] += m.vertices[i].z;
+            }
+            return part;
+        },
+        [](Vec3& all, const Vec3& part) {
+            for (std::size_t k = 0; k < 3; ++k) all[k] += part[k];
+        });
     const double n = static_cast<double>(m.vertices.size());
     const PrelitVertex mean{static_cast<float>(sum[0] / n), static_cast<float>(sum[1] / n),
                             static_cast<float>(sum[2] / n)};

@@ -4,10 +4,15 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <cstring>
 #include <mutex>
 #include <thread>
+
+#if defined(__x86_64__) || defined(__i386__)
+#include <immintrin.h>
+#endif
 
 namespace sh {
 
@@ -15,6 +20,17 @@ namespace {
 
 // More threads than this wait for memory, not for the processor.
 constexpr unsigned kMaxHelpers = 7;
+// How long a helper looks for the next loop before it sleeps. A frame runs dozens of loops close together, each
+// shorter than it takes to wake a thread.
+constexpr std::chrono::microseconds kAwake{150};
+
+void relax() {
+#if defined(__x86_64__) || defined(__i386__)
+    _mm_pause();
+#else
+    std::this_thread::yield();
+#endif
+}
 
 class Helpers {
 public:
@@ -30,25 +46,33 @@ public:
             body(context, 0, count);
             return;
         }
-        {
-            std::lock_guard<std::mutex> lock(mutex_);
-            body_ = body;
-            context_ = context;
-            total_ = count;
-            grain_ = grain;
-            next_.store(0, std::memory_order_relaxed);
-            open_ = true;
-            ++turn_;
+        // The gate is closed and empty here, so nobody reads these.
+        body_ = body;
+        context_ = context;
+        total_ = count;
+        grain_ = grain;
+        next_.store(0, std::memory_order_relaxed);
+        gate_.store(0, std::memory_order_release);
+        turn_.fetch_add(1, std::memory_order_seq_cst);
+        if (sleeping_.load(std::memory_order_seq_cst) > 0) {
+            { std::lock_guard<std::mutex> lock(sleep_); }  // a helper about to sleep has either seen the turn or waits
+            wake_.notify_all();
         }
-        wake_.notify_all();
         take();
-        // A helper that has not woken yet finds the loop closed, so nobody waits for it.
-        std::unique_lock<std::mutex> lock(mutex_);
-        open_ = false;
-        done_.wait(lock, [this] { return inside_ == 0; });
+        // A helper that comes later finds the gate closed, so only those at work are waited for.
+        gate_.fetch_or(kClosed, std::memory_order_acq_rel);
+        for (unsigned tries = 0; gate_.load(std::memory_order_acquire) != kClosed; ++tries) {
+            if (tries < 4096) {
+                relax();
+            } else {
+                std::this_thread::yield();
+            }
+        }
     }
 
 private:
+    static constexpr std::uint32_t kClosed = 0x80000000u;
+
     void take() {
         for (;;) {
             const std::size_t begin = next_.fetch_add(grain_, std::memory_order_relaxed);
@@ -57,28 +81,46 @@ private:
         }
     }
 
+    bool enter() {
+        std::uint32_t inside = gate_.load(std::memory_order_acquire);
+        while ((inside & kClosed) == 0) {
+            if (gate_.compare_exchange_weak(inside, inside + 1, std::memory_order_acquire)) return true;
+        }
+        return false;
+    }
+
+    void wait_after(std::uint64_t seen) {
+        const auto until = std::chrono::steady_clock::now() + kAwake;
+        do {
+            for (int i = 0; i < 32; ++i) {
+                if (turn_.load(std::memory_order_acquire) != seen) return;
+                relax();
+            }
+        } while (std::chrono::steady_clock::now() < until);
+        std::unique_lock<std::mutex> lock(sleep_);
+        sleeping_.fetch_add(1, std::memory_order_seq_cst);
+        wake_.wait(lock, [&] { return turn_.load(std::memory_order_seq_cst) != seen; });
+        sleeping_.fetch_sub(1, std::memory_order_seq_cst);
+    }
+
     void loop() {
         std::uint64_t seen = 0;
-        std::unique_lock<std::mutex> lock(mutex_);
         for (;;) {
-            wake_.wait(lock, [&] { return turn_ != seen; });
-            seen = turn_;
-            if (!open_) continue;
-            ++inside_;
-            lock.unlock();
+            wait_after(seen);
+            seen = turn_.load(std::memory_order_acquire);
+            if (!enter()) continue;
             take();
-            lock.lock();
-            if (--inside_ == 0) done_.notify_one();
+            gate_.fetch_sub(1, std::memory_order_release);
         }
     }
 
     std::mutex one_loop_;
-    std::mutex mutex_;
-    std::condition_variable wake_, done_;
+    std::mutex sleep_;
+    std::condition_variable wake_;
     unsigned count_ = 0;
-    unsigned inside_ = 0;
-    bool open_ = false;
-    std::uint64_t turn_ = 0;
+    std::atomic<std::uint32_t> gate_{kClosed};  // helpers inside the loop, and kClosed once it takes no more
+    std::atomic<std::uint64_t> turn_{0};
+    std::atomic<unsigned> sleeping_{0};
     detail::RangeBody body_ = nullptr;
     void* context_ = nullptr;
     std::size_t total_ = 0;

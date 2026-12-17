@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "engine/app/loop/scene_aim.h"
 
+#include "formats/common/parallel.h"
+
 #include <algorithm>
 #include <cmath>
 
@@ -93,7 +95,12 @@ void aim_scene(sh::scene::Frame& frame, sh::scene::Beam& beam, const sh::scene::
     for (sh::scene::PrelitMesh& mesh : frame.prelit) {
         // An isolated model has its own projection: it is not in the world's view.
         if (mesh.isolated) continue;
-        for (sh::scene::PrelitVertex& v : mesh.vertices) point(v.x, v.y, v.z);
+        sh::parallel_ranges(mesh.vertices.size(), 4096, [&](std::size_t begin, std::size_t end) {
+            for (std::size_t i = begin; i < end; ++i) {
+                sh::scene::PrelitVertex& v = mesh.vertices[i];
+                point(v.x, v.y, v.z);
+            }
+        });
         for (auto& n : mesh.patch_normals) direction(n[0], n[1], n[2]);
     }
     for (auto& flake : frame.flakes) point(flake[0], flake[1], flake[2]);
