@@ -427,6 +427,8 @@ sh.menu.define{
         advanced(setting("pause_menu_on_back")),
         -- Where Harry has no paper map he draws one himself (a GAMEPLAY CHANGE).
         setting("drawn_map"),
+        -- The monsters hunt as a pack (a GAMEPLAY CHANGE, engine/combat/enemy_pack.h).
+        setting("smart_enemies"),
         game("weapon_control"),
         game("blood_color"),
         game("view_control"),

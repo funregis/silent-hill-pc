@@ -292,6 +292,8 @@
     "ui.options.persistent_remains.help": "Los enemigos muertos y su sangre se quedan donde cayeron. Original: no.",
     "ui.options.drawn_map": "Harry dibuja el mapa",
     "ui.options.drawn_map.help": "Donde Harry no tiene mapa (Ningún lugar, las atracciones), dibuja uno a lápiz mientras explora. Original: no.",
+    "ui.options.smart_enemies": "Monstruos en manada",
+    "ui.options.smart_enemies.help": "Los monstruos recuerdan a Harry unos segundos tras perderlo y llaman a los demás a menos de 12 m; hasta cinco a la vez donde había tres o cuatro. Original: no.",
     "ui.options.pause_menu": "Menú de pausa",
     "ui.options.pause_menu.help": "El botón de pausa abre un menú (guardar, cargar, opciones, salir) y el reloj de la partida se detiene. Original: no.",
     "ui.options.pause_menu_on_back": "Menú de pausa con Atrás",

@@ -292,6 +292,8 @@
     "ui.options.persistent_remains.help": "Les ennemis morts et leur sang restent là où ils sont tombés. Original : non.",
     "ui.options.drawn_map": "Harry dessine la carte",
     "ui.options.drawn_map.help": "Là où Harry n'a pas de carte (Nulle part, le luna-park), il en dessine une au crayon en explorant. Original : non.",
+    "ui.options.smart_enemies": "Ennemis en meute",
+    "ui.options.smart_enemies.help": "Les monstres se souviennent de Harry quelques secondes après l'avoir perdu et appellent les autres à moins de 12 m ; jusqu'à cinq à la fois là où il y en avait trois ou quatre. Original : non.",
     "ui.options.pause_menu": "Menu de pause",
     "ui.options.pause_menu.help": "Le bouton Pause ouvre un menu (sauvegarder, charger, options, quitter) et le chrono de la partie s'arrête. Original : non.",
     "ui.options.pause_menu_on_back": "Menu de pause sur Retour",

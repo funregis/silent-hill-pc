@@ -292,6 +292,8 @@
     "ui.options.persistent_remains.help": "死去的敵人及其血跡會永久留在倒下的地方。原版：關。",
     "ui.options.drawn_map": "哈利自繪地圖",
     "ui.options.drawn_map.help": "在沒有地圖的地方（無名之地、遊樂園），哈利會在探索時用鉛筆自己畫地圖。原版：關。",
+    "ui.options.smart_enemies": "怪物成群狩獵",
+    "ui.options.smart_enemies.help": "怪物在失去哈利蹤跡後仍會記住他幾秒，並呼叫 12 公尺內的同伴；原本三四隻的地方最多同時五隻。原版：關。",
     "ui.options.pause_menu": "暫停選單",
     "ui.options.pause_menu.help": "暫停鍵開啟選單（存檔、讀檔、選項、離開），破關計時停止。原版：關。",
     "ui.options.pause_menu_on_back": "返回鍵開啟暫停選單",

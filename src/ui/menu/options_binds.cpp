@@ -924,6 +924,16 @@ void register_interface(sh::menu::Registry& reg)
     drawn_map.text = []() { return on_off(sh::config::settings().drawnMap != 0); };
     drawn_map.texts = on_off_labels();
     reg.native_setting("setting.drawn_map", std::move(drawn_map));
+    // GAMEPLAY CHANGE, off by default: the monsters hunt as a pack (engine/combat/enemy_pack.h). Read at every sense
+    // and spawn, so the row acts at once.
+    sh::menu::NativeSetting pack;
+    pack.step = [](int) {
+        sh::config::settings().smartEnemies = sh::config::settings().smartEnemies != 0 ? 0 : 1;
+        save_int("smart_enemies", sh::config::settings().smartEnemies);
+    };
+    pack.text = []() { return on_off(sh::config::settings().smartEnemies != 0); };
+    pack.texts = on_off_labels();
+    reg.native_setting("setting.smart_enemies", std::move(pack));
 
     // GAMEPLAY CHANGE, off by default: the pause button opens the pause menu and the clock stops. Read at every
     // pause (pause_menu.cpp), so the next pause follows the row.
@@ -1124,6 +1134,8 @@ extern "C" void Pc_OptionsBinds_Register(void)
         save_int("persistent_remains", sh::config::settings().persistentRemains);
         sh::config::settings().drawnMap = sh::config::defaults()->drawnMap;
         save_int("drawn_map", sh::config::settings().drawnMap);
+        sh::config::settings().smartEnemies = sh::config::defaults()->smartEnemies;
+        save_int("smart_enemies", sh::config::settings().smartEnemies);
         sh::config::settings().pauseMenu = sh::config::defaults()->pauseMenu;
         save_int("pause_menu", sh::config::settings().pauseMenu);
         sh::config::settings().pauseMenuOnBack = sh::config::defaults()->pauseMenuOnBack;

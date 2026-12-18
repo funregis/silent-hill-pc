@@ -292,6 +292,8 @@
     "ui.options.persistent_remains.help": "Zabici wrogowie i ich krew zostają na stałe tam, gdzie padli. Oryginał: wył.",
     "ui.options.drawn_map": "Harry rysuje mapę",
     "ui.options.drawn_map.help": "Tam, gdzie Harry nie ma mapy (Nigdzie, lunapark), sam rysuje ją ołówkiem podczas zwiedzania. Oryginał: wył.",
+    "ui.options.smart_enemies": "Potwory polują stadem",
+    "ui.options.smart_enemies.help": "Potwory pamiętają Harry'ego kilka sekund po utracie go z oczu i wzywają inne w promieniu 12 m; do pięciu naraz tam, gdzie były trzy lub cztery. Oryginał: wył.",
     "ui.options.pause_menu": "Menu pauzy",
     "ui.options.pause_menu.help": "Przycisk pauzy otwiera menu (zapis, wczytanie, opcje, wyjście), a zegar przejścia staje. Oryginał: wył.",
     "ui.options.pause_menu_on_back": "Menu pauzy pod Wstecz",

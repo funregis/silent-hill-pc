@@ -292,6 +292,8 @@
     "ui.options.persistent_remains.help": "Ölen düşmanlar ve kanları düştükleri yerde kalıcı olarak durur. Orijinal: kapalı.",
     "ui.options.drawn_map": "Harry haritayı çizer",
     "ui.options.drawn_map.help": "Harry'nin haritası olmayan yerlerde (Hiçbir yer, lunapark) keşfederken kurşun kalemle kendisi bir harita çizer. Orijinal: kapalı.",
+    "ui.options.smart_enemies": "Sürü hâlinde avlanan canavarlar",
+    "ui.options.smart_enemies.help": "Canavarlar Harry'yi kaybettikten sonra birkaç saniye hatırlar ve 12 m içindeki diğerlerini çağırır; üç ya da dört olan yerde aynı anda beşe kadar. Orijinal: kapalı.",
     "ui.options.pause_menu": "Duraklatma menüsü",
     "ui.options.pause_menu.help": "Duraklat tuşu bir menü açar (kaydet, yükle, ayarlar, çıkış) ve oyun süresi durur. Orijinal: kapalı.",
     "ui.options.pause_menu_on_back": "Geri ile duraklatma menüsü",

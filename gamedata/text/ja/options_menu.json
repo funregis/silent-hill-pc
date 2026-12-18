@@ -292,6 +292,8 @@
     "ui.options.persistent_remains.help": "倒した敵とその血が、倒れた場所にずっと残ります。オリジナル: オフ。",
     "ui.options.drawn_map": "ハリーが地図を描く",
     "ui.options.drawn_map.help": "地図のない場所（どこでもない場所、遊園地）では、ハリーが探索しながら鉛筆で地図を描きます。オリジナル: オフ。",
+    "ui.options.smart_enemies": "群れで狩る敵",
+    "ui.options.smart_enemies.help": "敵はハリーを見失っても数秒間覚えており、12 m 以内の仲間を呼びます。3〜4体だった場所で同時に最大5体まで。オリジナル: オフ。",
     "ui.options.pause_menu": "ポーズメニュー",
     "ui.options.pause_menu.help": "ポーズボタンでメニュー(セーブ、ロード、オプション、終了)が開き、クリアタイムの時計が止まります。オリジナル: オフ。",
     "ui.options.pause_menu_on_back": "戻るでポーズメニュー",

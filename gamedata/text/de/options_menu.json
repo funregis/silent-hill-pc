@@ -292,6 +292,8 @@
     "ui.options.persistent_remains.help": "Tote Gegner und ihr Blut bleiben dauerhaft liegen. Original: aus.",
     "ui.options.drawn_map": "Harry zeichnet die Karte",
     "ui.options.drawn_map.help": "Wo Harry keine Karte hat (Nirgendwo, der Vergnügungspark), zeichnet er beim Erkunden selbst eine mit Bleistift. Original: aus.",
+    "ui.options.smart_enemies": "Monster jagen im Rudel",
+    "ui.options.smart_enemies.help": "Monster merken sich Harry noch einige Sekunden, nachdem sie ihn verloren haben, und rufen andere im Umkreis von 12 m; bis zu fünf gleichzeitig, wo es drei oder vier waren. Original: aus.",
     "ui.options.pause_menu": "Pausenmenü",
     "ui.options.pause_menu.help": "Die Pausetaste öffnet ein Menü (Speichern, Laden, Optionen, Beenden), und die Spielzeituhr steht. Original: aus.",
     "ui.options.pause_menu_on_back": "Pausenmenü mit Zurück",
