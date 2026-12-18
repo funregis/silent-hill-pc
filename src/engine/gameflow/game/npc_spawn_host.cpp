@@ -2,8 +2,10 @@
 // 23): the slot records are in the session's character block; the spawn-group mask and the room cap are the
 // session's. The loader around a spawn (model load, bone init) is another module's.
 
+#include <algorithm>
 #include <cstdint>
 
+#include "engine/config/pc_config.h"
 #include "engine/debug/dbg_trace.h"
 #include "engine/game_state/session.h"
 #include "engine/gameflow/game/game_link.h"
@@ -12,6 +14,12 @@
 #include "engine/maps/map_runtime.h"
 
 namespace {
+
+// The live monsters a map allows; smart_enemies (GAMEPLAY CHANGE) raises it to five where any are allowed.
+std::int32_t live_enemy_cap() {
+    const std::int32_t cap = sh::game::session().system.scene.npc_flags_owner;
+    return sh::config::settings().smartEnemies != 0 && cap > 0 ? std::max<std::int32_t>(cap, 5) : cap;
+}
 
 namespace gf = sh::gameflow;
 namespace link = sh::gameflow::game;
@@ -40,7 +48,7 @@ public:
             (&spawned_groups())[group >> 5] &= ~(1u << (group & 0x1F));
         }
     }
-    int room_cap() const override { return sh::game::session().system.scene.npc_flags_owner; }
+    int room_cap() const override { return live_enemy_cap(); }
     std::int32_t ground_height(std::int32_t x, std::int32_t z) override { return link::collision_ground(x, z); }
     void fill_slot(int slot, const gf::NpcSlotFill& fill) override { link::npc_fill(slot, fill); }
 };

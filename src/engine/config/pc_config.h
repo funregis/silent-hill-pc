@@ -278,6 +278,7 @@ struct Settings {
     int forceHoldAim;
     int bulletFatHitbox;
     int forceEnemySpawn;
+    int smartEnemies;  // GAMEPLAY CHANGE: pack awareness and at least 5 live enemies (enemy_pack.h)
     int fixNurseGrabDrain;
     int meleeOncePerSwing;
     int aimResumeAfterInventory;

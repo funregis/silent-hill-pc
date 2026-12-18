@@ -464,6 +464,7 @@ inline constexpr Setting kSettings[] = {
     keys::flag("force_hold_aim", &keys::C::forceHoldAim, 0, "GAMEPLAY CHANGE: Weapon Control pinned to hold"),
     keys::flag("bullet_fat_hitbox", &keys::C::bulletFatHitbox, 0, "GAMEPLAY CHANGE: bullets hit the whole body"),
     keys::flag("force_enemy_spawn", &keys::C::forceEnemySpawn, 0, "GAMEPLAY CHANGE: enemies regardless of the story"),
+    keys::flag("smart_enemies", &keys::C::smartEnemies, 0, "GAMEPLAY CHANGE: enemies hunt as a pack, up to 5"),
     keys::flag("fix_nurse_grab_drain", &keys::C::fixNurseGrabDrain, 0, "GAMEPLAY CHANGE: a nurse's hold drains health"),
     keys::flag("melee_once_per_swing", &keys::C::meleeOncePerSwing, 0, "GAMEPLAY CHANGE: one hit per swing"),
     keys::flag("slope_fix", &keys::C::slopeFix, 0, "GAMEPLAY CHANGE: steep slopes do not slow the move"),

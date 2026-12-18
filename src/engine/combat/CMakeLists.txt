@@ -7,6 +7,7 @@ add_library(sh_combat STATIC
     attack.cpp
     combat_math.cpp
     combat_script.cpp
+    enemy_pack.cpp
     movement.cpp
     session_combat_view.cpp)
 

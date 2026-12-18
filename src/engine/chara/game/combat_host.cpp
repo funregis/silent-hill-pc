@@ -24,6 +24,7 @@
 #include "audio/game/game_sound_driver.h"
 #include "engine/combat/attack.h"
 #include "engine/combat/combat_script.h"
+#include "engine/combat/enemy_pack.h"
 #include "engine/combat/movement.h"
 #include "engine/combat/session_combat_view.h"
 #include "engine/config/pc_config.h"
@@ -296,12 +297,22 @@ public:
 
     // EnemyHost
     bool player_visible(int slot, std::int32_t mode, std::int32_t distance, std::int32_t angle) override {
-        const bool seen = wg::sees_player(*chara(slot), mode, distance, angle);
+        bool seen = wg::sees_player(*chara(slot), mode, distance, angle);
+        if (sh::config::settings().smartEnemies != 0) {
+            const ent::CharacterRecord& c = *chara(slot);
+            seen = pack_.aware(slot, seen, sh::game::session().system.flow.frame_counters[0], c.position.x,
+                               c.position.z);
+        }
         const auto senses = sh::coop::link().monster_senses;
         return senses != nullptr ? senses(slot, seen) : seen;
     }
     std::int32_t player_noise(int slot, std::int32_t distance, std::int32_t angle) override {
         const std::int32_t loudness = wg::player_loudness(*chara(slot), distance, static_cast<std::int16_t>(angle));
+        if (sh::config::settings().smartEnemies != 0 && loudness != 0) {
+            const ent::CharacterRecord& c = *chara(slot);
+            (void)pack_.aware(slot, true, sh::game::session().system.flow.frame_counters[0], c.position.x,
+                              c.position.z);
+        }
         // Only a sound heard counts as found; a hunted player is found by sight (player_visible).
         if (const auto senses = sh::coop::link().monster_senses; senses != nullptr && loudness != 0) {
             (void)senses(slot, true);
@@ -446,6 +457,7 @@ private:
     bool stand_in_ = false;
     ent::CharacterRecord player_kept_{};
 
+    sh::combat::EnemyPack pack_;  // smart_enemies
     struct PartnerStrike {
         bool from = false;
         std::int32_t x = 0, z = 0;

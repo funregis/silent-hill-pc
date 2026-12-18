@@ -18,6 +18,7 @@
 #include "engine/entities/game/remains_host.h"
 #include "engine/entities/npc_director.h"
 #include "engine/game_state/game_state.h"
+#include "engine/config/pc_config.h"
 #include "engine/game_state/session.h"
 #include "engine/gameflow/game/game_link.h"
 #include "engine/gameflow/map_event_state.h"
@@ -39,6 +40,12 @@ void PcCombat_StandInEnd(void);
 }
 
 namespace {
+
+// The live monsters a map allows; smart_enemies (GAMEPLAY CHANGE) raises it to five where any are allowed.
+std::int32_t live_enemy_cap() {
+    const std::int32_t cap = sh::game::session().system.scene.npc_flags_owner;
+    return sh::config::settings().smartEnemies != 0 && cap > 0 ? std::max<std::int32_t>(cap, 5) : cap;
+}
 
 namespace ent = sh::entities;
 namespace link = sh::gameflow::game;
@@ -114,7 +121,7 @@ public:
     bool difficulty_allows(std::int32_t minimum) override { return gs::save_difficulty() >= minimum; }
     bool ground_allows(std::int32_t x, std::int32_t z) override { return link::spawn_position_ok(x, z); }
     std::uint32_t npc_slots_taken() override { return static_cast<std::uint32_t>(sh::game::session().system.scene.npc_flags); }
-    std::int32_t npc_slot_limit() override { return sh::game::session().system.scene.npc_flags_owner; }
+    std::int32_t npc_slot_limit() override { return live_enemy_cap(); }
 
     void spawn(const ent::SpawnRequest& request) override {
         const std::int32_t ground = link::collision_ground(request.data.x, request.data.z);
