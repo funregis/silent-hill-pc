@@ -34,6 +34,14 @@ struct TextureEntry {
     std::shared_ptr<const SceneTexture> texture;
     std::uint32_t used = 0;
 };
+
+// What a decoded texture holds in memory, its levels included; its GPU copy is about as big.
+std::size_t memory_of(const TextureEntry& e) {
+    if (!e.texture) return 0;
+    std::size_t bytes = e.texture->rgba.size();
+    for (const SceneTexture& level : e.texture->levels) bytes += level.rgba.size();
+    return bytes;
+}
 struct ModelFile {
     std::map<std::string, std::shared_ptr<const LibraryModel>> models;  // by name
     std::uint32_t used = 0;
@@ -60,6 +68,8 @@ struct Store {
     std::uint32_t generation = 0;
     std::uint32_t map = 0;       // counts begin_map(): the stamp of what the current map uses
     std::uint32_t released = 0;  // counts begin_map() calls that released files
+    std::size_t cache_bytes = 0;     // set_texture_cache
+    std::uint32_t cache_maps = 0;
     std::vector<CellRef> placed_cells;
     std::vector<ObjectRef> placed_objects;
     RefreshedTextures refreshed;
@@ -567,15 +577,34 @@ void begin_map() {
     for (const auto& [file, entry] : s.models)
         for (const auto& [name, model] : entry.models)
             if (model) note(model->mesh);
-    std::size_t textures = 0;
-    for (auto it = s.textures.begin(); it != s.textures.end();) {
+    // Past those, the cache keeps the most recently drawn ones that were drawn recently enough and fit its size.
+    std::vector<std::pair<std::uint32_t, decltype(s.textures)::iterator>> spare;
+    std::size_t kept_bytes = 0;
+    for (auto it = s.textures.begin(); it != s.textures.end(); ++it) {
         if (it->second.used >= oldest_kept || drawn.count(it->first)) {
-            ++it;
+            kept_bytes += memory_of(it->second);
         } else {
-            it = s.textures.erase(it);
-            ++textures;
+            spare.emplace_back(it->second.used, it);
         }
     }
+    std::stable_sort(spare.begin(), spare.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+    const std::uint32_t cache_maps = std::max(s.cache_maps, kMapsKept);
+    const std::uint32_t oldest_cached = s.map > cache_maps ? s.map - cache_maps : 0;
+    std::size_t textures = 0, cached = 0;
+    for (const auto& [used, it] : spare) {
+        const std::size_t bytes = memory_of(it->second);
+        if (s.cache_bytes > 0 && used >= oldest_cached && kept_bytes + bytes <= s.cache_bytes) {
+            kept_bytes += bytes;
+            ++cached;
+            continue;
+        }
+        s.textures.erase(it);
+        ++textures;
+    }
+    if (s.cache_bytes > 0)
+        log(0, "[SCENE] texture cache: " + std::to_string(s.textures.size()) + " textures, " +
+                   std::to_string(kept_bytes >> 20) + " MB (" + std::to_string(cached) + " of maps left " +
+                   std::to_string(kMapsKept) + "+ maps ago), " + std::to_string(textures) + " released");
 
     if (cells + files + textures == 0) return;
     ++s.released;
@@ -584,6 +613,15 @@ void begin_map() {
 }
 
 std::uint32_t release_generation() { return store().released; }
+
+void set_texture_cache(std::size_t bytes, std::uint32_t maps) {
+    store().cache_bytes = bytes;
+    store().cache_maps = maps;
+}
+
+bool texture_resident(const std::string& path, int palette) {
+    return store().textures.count(std::make_pair(path, palette)) != 0;
+}
 
 std::unordered_set<const CellMesh*> resident_meshes() {
     Store& s = store();

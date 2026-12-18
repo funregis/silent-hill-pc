@@ -300,6 +300,46 @@ SH_TEST(scene_prefetch_textures_decodes_once_with_mip_chain) {
     sc::set_file_reader(nullptr);
 }
 
+// begin_map() keeps the textures of the last two maps; the cache keeps older ones while they fit its size and were
+// drawn within its count of maps, the most recently drawn first.
+SH_TEST(scene_texture_cache_keeps_recent_textures_within_its_size) {
+    sh::png::Image im;
+    im.width = 4;
+    im.height = 2;  // 32 bytes decoded
+    im.color_type = sh::png::ColorType::Rgba;
+    im.pixels.assign(32, 200);
+    const auto png = sh::png::encode(im);
+    SH_CHECK(png);
+    if (!png) return;
+    sc::set_file_reader([&](std::string_view) -> std::optional<std::vector<std::uint8_t>> { return png.value(); });
+    const auto leave = [](int maps) {
+        for (int i = 0; i < maps; ++i) sc::begin_map();
+    };
+    leave(3);  // past the first maps, which release nothing
+    sc::set_texture_cache(0, 30);
+    SH_CHECK(sc::find_texture("tex/a.png", 0));
+    leave(3);
+    SH_CHECK(!sc::texture_resident("tex/a.png", 0));
+
+    sc::set_texture_cache(1 << 20, 30);
+    SH_CHECK(sc::find_texture("tex/a.png", 0));
+    leave(3);
+    SH_CHECK(sc::texture_resident("tex/a.png", 0));
+    leave(30);  // not drawn for longer than the cache's count of maps
+    SH_CHECK(!sc::texture_resident("tex/a.png", 0));
+
+    sc::set_texture_cache(40, 30);  // room for one
+    SH_CHECK(sc::find_texture("tex/a.png", 0));
+    leave(1);
+    SH_CHECK(sc::find_texture("tex/b.png", 0));
+    leave(3);
+    SH_CHECK(!sc::texture_resident("tex/a.png", 0) && sc::texture_resident("tex/b.png", 0));
+
+    sc::set_texture_cache(0, 30);
+    sc::forget_assets();
+    sc::set_file_reader(nullptr);
+}
+
 SH_TEST(scene_texture_stp_from_palette) {
     // 2x2 indexed: 0 transparent (word 0000), 1 solid, 2 STP set, 3 solid.
     sh::png::Image im;

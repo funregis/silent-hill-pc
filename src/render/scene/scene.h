@@ -490,6 +490,12 @@ std::uint32_t asset_generation();
 // (scene_store.cpp) drew are released, so a session's memory is what a few maps need rather than every map it went
 // through. A released file is read again when a later map draws it.
 void begin_map();
+// Textures kept past those maps (texture_cache_mb, texture_cache_maps): every texture a map drew stays, decoded and on
+// the GPU, while it was drawn within the last `maps` maps and the kept textures fit in `bytes`; the longest unused go
+// first. 0 bytes keeps only what begin_map() keeps.
+void set_texture_cache(std::size_t bytes, std::uint32_t maps);
+// The texture (path, palette) is in memory: a renderer keeps its GPU copy while it is.
+bool texture_resident(const std::string& path, int palette);
 // Counts the begin_map() calls that released something: the renderers then drop GPU copies of meshes that are no
 // longer resident_meshes().
 std::uint32_t release_generation();

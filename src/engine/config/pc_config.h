@@ -103,6 +103,8 @@ struct Settings {
     int surfaceRelief;     // the lights see the relief drawn in the map's pictures (RENDER.md section 10)
     int groundRelief;      // renderer = vulkan: the map's floors tessellated by their pictures (RENDER.md 7.17)
     int extraLights;       // lights.json lamps marked "extra", every renderer (RENDER.md 7.16)
+    int textureCacheMb;    // map textures kept in memory past the last 2 maps, 0 = none (RENDER.md 6.6)
+    int textureCacheMaps;  // a cached texture not drawn in this many maps goes
     int postProcess;
     int fxaa;
     int wideEdgeFix;

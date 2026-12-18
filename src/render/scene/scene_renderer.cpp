@@ -586,7 +586,7 @@ struct SceneRenderer::Impl {
     }
 
     // The store released the files of maps left a while ago (begin_map): the GPU copies of their meshes go, and
-    // every texture that no remaining mesh draws with.
+    // every texture that no remaining mesh draws with and the store's cache let go (texture_resident).
     void drop_released() {
         const std::unordered_set<const CellMesh*> live = resident_meshes();
         auto prune = [&](auto& gpu) {
@@ -611,7 +611,7 @@ struct SceneRenderer::Impl {
         note(cells);
         note(models);
         for (auto it = textures.begin(); it != textures.end();) {
-            if (!it->second || drawn.count(it->second.raw)) {
+            if (!it->second || drawn.count(it->second.raw) || texture_resident(it->first.first, it->first.second)) {
                 ++it;
                 continue;
             }

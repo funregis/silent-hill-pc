@@ -86,6 +86,7 @@
 #include "render/post/hdr.h"
 #include "render/post/temporal.h"
 #include "render/rhi/shader_overrides.h"
+#include "render/scene/scene.h"
 #include "render/settings/render_preset.h"
 #include "ui/screens/title_style.h"
 
@@ -549,6 +550,8 @@ void apply_settings_before_window() {
     graphics.surface_relief = sh::config::settings().surfaceRelief;
     graphics.ground_relief = sh::config::settings().groundRelief;
     graphics.extra_lights = sh::config::settings().extraLights;
+    sh::scene::set_texture_cache(static_cast<std::size_t>(std::max(0, sh::config::settings().textureCacheMb)) << 20,
+                                 static_cast<std::uint32_t>(std::max(2, sh::config::settings().textureCacheMaps)));
     SH_LOG_INFO(RENDER, "renderer: %s", sh::config::settings().renderer);
     // The props left in the world pass test against the scene's own depth.
     sh::render::precise().world_far_bias = 0;
