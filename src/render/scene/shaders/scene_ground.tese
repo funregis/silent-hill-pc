@@ -32,21 +32,13 @@ layout(location = 10) flat out vec4 v_seam;  // scene.vert: never a seam line
 layout(location = 11) out vec4 v_lamp;
 layout(location = 12) out vec4 v_ground;  // xyz: from there to the drawn point, w: how much the lights see of the relief
 
-// The share of the depth the picture asks for at `uv`.
-float GroundSink(vec2 uv, vec4 box, vec4 relief) {
-    if (relief.z <= 0.0) return 0.0;
-    // Read at about twice the original's resolution: a finer texel is smaller than a piece and would only flicker.
-    int top = textureQueryLevels(s_tex) - 1;
-    int level = clamp(int(floor(log2(max(float(textureSize(s_tex, 0).x), 1.0) / 512.0) + 0.5)), 0, max(top, 0));
-    ivec2 isz = textureSize(s_tex, level);
-    vec2 size = vec2(isz);
-    bool boxed = box.z >= box.x;
-    precise vec2 q = uv * size;
-    if (boxed) {
-        vec2 lo = floor(box.xy * size);
-        vec2 hi = max(lo, floor(box.zw * size) - 1.0);
-        q = clamp(q - 0.5, lo + 0.5, hi + 0.5);
-    }
+// The texels around the point that its own luminance is measured against (read-level texels between taps): about
+// 8 texels across, wider than a joint, a crack or a groove, narrower than a lid or a painted highlight.
+const float kGroundLocalStep = 3.0;
+
+// The luminance at `q` (read-level texel units), bilinear, inside the box or repeated.
+float GroundLuma(vec2 q, bool boxed, vec2 lo, vec2 hi, ivec2 isz, int level) {
+    if (boxed) q = clamp(q - 0.5, lo + 0.5, hi + 0.5);
     vec2 p = q - 0.5;
     ivec2 b = ivec2(floor(p));
     vec2 f = p - vec2(b);
@@ -57,7 +49,31 @@ float GroundSink(vec2 uv, vec4 box, vec4 relief) {
         ivec2 t = boxed ? clamp(b + o, ivec2(0), isz - 1) : (((b + o) % isz) + isz) % isz;
         l += dot(texelFetch(s_tex, t, level).rgb, vec3(0.2126, 0.7152, 0.0722)) * w;
     }
-    return relief.z * (1.0 - clamp(0.5 + (l - relief.x) * relief.y, 0.0, 1.0));
+    return l;
+}
+
+// The share of the depth the picture asks for at `uv`.
+float GroundSink(vec2 uv, vec4 box, vec4 relief) {
+    if (relief.z <= 0.0) return 0.0;
+    // Read at about twice the original's resolution: a finer texel is smaller than a piece and would only flicker.
+    int top = textureQueryLevels(s_tex) - 1;
+    int level = clamp(int(floor(log2(max(float(textureSize(s_tex, 0).x), 1.0) / 512.0) + 0.5)), 0, max(top, 0));
+    ivec2 isz = textureSize(s_tex, level);
+    vec2 size = vec2(isz);
+    bool boxed = box.z >= box.x;
+    vec2 lo = boxed ? floor(box.xy * size) : vec2(0.0);
+    vec2 hi = boxed ? max(lo, floor(box.zw * size) - 1.0) : vec2(0.0);
+    precise vec2 q = uv * size;
+    precise float l = GroundLuma(q, boxed, lo, hi, isz, level);
+    // Measured against its surroundings, not the picture's mean: only small things (joints, cracks, a lid's rim)
+    // sink, while a broad light or dark patch (a manhole lid, the shading an upscaled picture paints on it, a
+    // puddle's stain) stays at one level instead of standing up from the floor around it as a blob.
+    precise float around = 0.0;
+    for (int j = -1; j <= 1; ++j)
+        for (int i = -1; i <= 1; ++i)
+            around += GroundLuma(q + vec2(float(i), float(j)) * kGroundLocalStep, boxed, lo, hi, isz, level);
+    around /= 9.0;
+    return relief.z * (1.0 - clamp(0.5 + (l - around) * relief.y, 0.0, 1.0));
 }
 
 // The share of the depth at the point `at` with the shares `t` of the face's corners.

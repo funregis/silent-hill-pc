@@ -32,7 +32,9 @@ inline constexpr float kGroundUpCos = 0.8f;         // a floor leans at most thi
 inline constexpr float kGroundLeastArea = 131072.0f;  // a floor smaller than this is a table or a ledge (2 square m)
 
 // How a picture's rectangle reads as heights: the share of the depth at a texel is
-// amount * (1 - clamp(0.5 + (luminance - mean) * gain, 0, 1)).
+// amount * (1 - clamp(0.5 + (luminance - local mean) * gain, 0, 1)), the local mean taken over about 8 texels around
+// it (scene_ground.tese), so a broad light patch such as a manhole lid stays level. `mean` and the contrast that sets
+// `gain` and `amount` are the whole rectangle's.
 struct PictureRelief {
     float mean = 0.5f;
     float gain = 0.0f;
