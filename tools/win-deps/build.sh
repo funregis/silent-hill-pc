@@ -9,7 +9,6 @@
 #   FFmpeg         shared  av*-N.dll, sw*-N.dll (LGPL, tools/ffmpeg/build.sh)
 #   opus           static  libopus.a       (BSD-3-Clause, tools/opus/build.sh: Ogg Opus sound of mods)
 #   Mesa llvmpipe  prebuilt software_gl/opengl32.dll (MIT, tools/win-deps/software_gl.sh)
-#   ncnn           static  for sh-upscale, with the Real-ESRGAN model (BSD-3-Clause, tools/ncnn/build.sh)
 #
 # Usage: tools/win-deps/build.sh [--clean]
 set -euo pipefail
@@ -87,9 +86,6 @@ cp "$SRC_DIR/libjpeg-turbo/README.ijg" "$LIC/LICENSE-libjpeg-turbo-ijg.txt"
 
 # Rendering on the CPU without an OpenGL 3.3 driver; writes its license texts into $LIC.
 SH_WIN_DEPS_PREFIX="$PREFIX" "$ROOT/tools/win-deps/software_gl.sh"
-
-# The texture upscaler's ncnn and model; writes its license texts into $LIC.
-SH_WIN_DEPS_PREFIX="$PREFIX" JOBS="$JOBS" "$ROOT/tools/ncnn/build.sh" --mingw
 
 echo "build: installed into $PREFIX"
 ls "$PREFIX/bin"

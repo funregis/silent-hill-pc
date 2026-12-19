@@ -87,11 +87,6 @@ public:
                                 int /*bpp*/) {
         return false;
     }
-    // No mod replaced the picture: the upscaled one (texture_upscale) over it, through palette row `palette_y` when
-    // it has a palette; false without one.
-    virtual bool vram_upscaled(const VramRect& /*pixels*/, int /*palette_x*/, int /*palette_y*/, int /*bpp*/) {
-        return false;
-    }
     virtual bool pack_budget_exceeded() = 0;
     // Composes palette row `row`; `built` is true when it was built now rather than taken from a cache.
     virtual PackRow pack_row(int row, const VramRect& pixels, int palette_width, int bpp, int palette_x,

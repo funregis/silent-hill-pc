@@ -45,15 +45,10 @@ bool same_bytes(const fs::path& a, const fs::path& b) {
 
 // What the root already has and what the user changed stays: config.cfg only when there is none, and nothing is
 // deleted. A file of the bundle replaces an older one of the same name, as the build's copy of gamedata/ does.
-// The model of sh-upscale is read in place (texture_upscale_run.cpp).
 bool copy_resources(const fs::path& from, const fs::path& to) {
     std::error_code ec;
     for (fs::recursive_directory_iterator it(from, ec), end; it != end && !ec; it.increment(ec)) {
         const fs::path rel = it->path().lexically_relative(from);
-        if (*rel.begin() == "upscale-models") {
-            if (it->is_directory()) it.disable_recursion_pending();
-            continue;
-        }
         const fs::path target = to / rel;
         if (it->is_directory(ec)) {
             fs::create_directories(target, ec);

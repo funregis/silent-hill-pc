@@ -350,10 +350,6 @@
     "ui.options.value.strong": "強い",
     "ui.options.value.aces": "ACES",
     "ui.options.value.reinhard": "ラインハルト",
-    "ui.options.texture_upscale": "AIテクスチャ高解像度化",
-    "ui.options.texture_upscale.help": "実験的機能です。ワールド、キャラクター、アイテム、2D画面のテクスチャを、グラフィックカード上のニューラルネットワーク（Vulkan）で一度だけ鮮明にします。x2を超える倍率は推奨しません。x4はにじんで見えがちです。オリジナル：オフ。",
-    "ui.options.texture_upscale.running": "グラフィックカードでバックグラウンド処理中です。各テクスチャは完成しだい切り替わり、現在の場所のものが優先されます。",
-    "ui.options.texture_upscale.unavailable": "ここではアップスケーラー（sh-upscale）を起動できないため、元のテクスチャのままです。",
     "ui.options.group.voice_chat": "マルチプレイのボイスチャット",
     "ui.options.value.ultra_rtx": "Ultra RTX",
     "ui.options.graphics_preset.vulkan_only": "このレンダラーではプリセットのVulkan効果（HDR、TAA、ライト、霧）は使えず、オフのままです。",
@@ -416,7 +412,6 @@
     "ui.options.general": "一般",
     "ui.options.apply": "適用",
     "ui.options.apply.help": "再起動待ちの設定のためにゲームを再起動します。",
-    "ui.options.back.help": "この画面を閉じます。",
-    "ui.options.texture_upscale.warning": "一部のテクスチャが崩れて見えることがあります。最初の変換はグラフィックカード上で行われ、数分から1時間かかります。"
+    "ui.options.back.help": "この画面を閉じます。"
   }
 }

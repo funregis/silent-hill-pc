@@ -350,10 +350,6 @@
     "ui.options.value.strong": "Fort",
     "ui.options.value.aces": "ACES",
     "ui.options.value.reinhard": "Reinhard",
-    "ui.options.texture_upscale": "Agrandissement IA",
-    "ui.options.texture_upscale.help": "Expérimental. Des textures plus nettes pour le monde, les personnages, les objets et les écrans 2D, créées une fois par un réseau de neurones sur la carte graphique (Vulkan). Au-delà de x2, ce n'est pas recommandé : x4 a tendance à paraître baveux. Original : non.",
-    "ui.options.texture_upscale.running": "Agrandissement en arrière-plan sur la carte graphique ; chaque texture change dès qu'elle est prête, celles du lieu actuel d'abord.",
-    "ui.options.texture_upscale.unavailable": "L'agrandisseur (sh-upscale) ne peut pas démarrer ici : les textures d'origine restent.",
     "ui.options.group.voice_chat": "Chat vocal multijoueur",
     "ui.options.value.ultra_rtx": "Ultra RTX",
     "ui.options.graphics_preset.vulkan_only": "Ce moteur de rendu ne peut pas utiliser les effets Vulkan du préréglage (HDR, TAA, lumières, brouillard) ; ils restent coupés.",
@@ -416,7 +412,6 @@
     "ui.options.general": "Général",
     "ui.options.apply": "Appliquer",
     "ui.options.apply.help": "Redémarre le jeu pour les réglages qui attendent un redémarrage.",
-    "ui.options.back.help": "Quitte cet écran.",
-    "ui.options.texture_upscale.warning": "Certaines textures peuvent sembler abîmées. La première conversion se fait sur la carte graphique, de quelques minutes à une heure."
+    "ui.options.back.help": "Quitte cet écran."
   }
 }

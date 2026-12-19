@@ -350,10 +350,6 @@
     "ui.options.value.strong": "強",
     "ui.options.value.aces": "ACES",
     "ui.options.value.reinhard": "Reinhard",
-    "ui.options.texture_upscale": "AI 材質放大",
-    "ui.options.texture_upscale.help": "實驗性功能。由顯示卡上的神經網路（Vulkan）一次性生成更清晰的場景、角色、物品和 2D 畫面材質。不建議超過 x2：x4 往往看起來模糊。原版：關。",
-    "ui.options.texture_upscale.running": "正在顯示卡上背景放大；每張材質一完成就會替換，目前地點的材質優先。",
-    "ui.options.texture_upscale.unavailable": "放大工具（sh-upscale）無法在此啟動，因此保留原始材質。",
     "ui.options.group.voice_chat": "多人遊戲語音聊天",
     "ui.options.value.ultra_rtx": "Ultra RTX",
     "ui.options.graphics_preset.vulkan_only": "此渲染器無法執行該預設的 Vulkan 效果（HDR、TAA、燈光、霧氣），這些效果保持關閉。",
@@ -416,7 +412,6 @@
     "ui.options.general": "一般",
     "ui.options.apply": "套用",
     "ui.options.apply.help": "為等待重新啟動的設定重新啟動遊戲。",
-    "ui.options.back.help": "離開此畫面。",
-    "ui.options.texture_upscale.warning": "部分紋理可能顯示異常。首次轉換在顯示卡上進行，需要幾分鐘到一小時。"
+    "ui.options.back.help": "離開此畫面。"
   }
 }

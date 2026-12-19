@@ -74,8 +74,5 @@ cp "$SRC_DIR/openal-soft/COPYING"      "$LIC/LICENSE-openal-soft.txt"
 cp "$SRC_DIR/libjpeg-turbo/LICENSE.md" "$LIC/LICENSE-libjpeg-turbo.md"
 cp "$SRC_DIR/libjpeg-turbo/README.ijg" "$LIC/LICENSE-libjpeg-turbo-ijg.txt"
 
-# The texture upscaler's ncnn and model (sh-upscale); writes its license texts into $LIC.
-SH_LINUX_DEPS_PREFIX="$PREFIX" JOBS="$JOBS" "$ROOT/tools/ncnn/build.sh"
-
 echo "build: installed into $PREFIX"
 ls "$PREFIX/lib"

@@ -350,10 +350,6 @@
     "ui.options.value.strong": "강하게",
     "ui.options.value.aces": "ACES",
     "ui.options.value.reinhard": "라인하르트",
-    "ui.options.texture_upscale": "AI 텍스처 업스케일링",
-    "ui.options.texture_upscale.help": "실험적 기능입니다. 월드, 캐릭터, 아이템, 2D 화면의 텍스처를 그래픽 카드의 신경망(Vulkan)이 한 번 선명하게 만듭니다. x2보다 높은 배율은 권장하지 않습니다. x4는 번져 보이기 쉽습니다. 원작: 끔.",
-    "ui.options.texture_upscale.running": "그래픽 카드에서 백그라운드로 업스케일 중입니다. 각 텍스처는 준비되는 즉시 바뀌며, 현재 장소의 텍스처가 먼저 처리됩니다.",
-    "ui.options.texture_upscale.unavailable": "여기서는 업스케일러(sh-upscale)를 시작할 수 없어 원래 텍스처가 유지됩니다.",
     "ui.options.group.voice_chat": "멀티플레이 음성 채팅",
     "ui.options.value.ultra_rtx": "Ultra RTX",
     "ui.options.graphics_preset.vulkan_only": "이 렌더러는 프리셋의 Vulkan 효과(HDR, TAA, 조명, 안개)를 쓸 수 없어 꺼진 채로 둡니다.",
@@ -416,7 +412,6 @@
     "ui.options.general": "일반",
     "ui.options.apply": "적용",
     "ui.options.apply.help": "재시작을 기다리는 설정을 위해 게임을 다시 시작합니다.",
-    "ui.options.back.help": "이 화면을 나갑니다.",
-    "ui.options.texture_upscale.warning": "일부 텍스처가 깨져 보일 수 있습니다. 첫 변환은 그래픽 카드에서 진행되며 몇 분에서 한 시간이 걸립니다."
+    "ui.options.back.help": "이 화면을 나갑니다."
   }
 }

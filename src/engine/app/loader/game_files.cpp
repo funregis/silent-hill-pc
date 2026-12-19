@@ -19,7 +19,6 @@
 #include "engine/app/game_view.h"
 #include "engine/app/loader/game_files_view.h"
 #include "engine/app/loader/generated_pictures.h"
-#include "engine/app/loader/upscaled_pictures.h"
 #include "engine/debug/dbg_trace.h"
 #include "engine/loader/queue/disc_files.h"
 #include "engine/loader/queue/file_queue.h"
@@ -265,12 +264,6 @@ public:
                                                      picture->width, picture->height, point_sampled_);
     }
 
-    bool vram_upscaled(const VramRect& p, int palette_x, int palette_y, int bpp) override {
-        if (!table().valid(file)) return false;
-        return sh::app::put_upscaled_picture(table().path(file), key_of(p, palette_x, palette_y, bpp),
-                                             stp_uniform(bpp));
-    }
-
     // No pack rows: a mod replaces a picture by its name.
     bool pack_entries() override { return false; }
     bool pack_budget_exceeded() override { return false; }
@@ -288,26 +281,6 @@ private:
         const std::optional<std::string> bytes = slurp(path);
         if (!bytes) return std::nullopt;
         return sh::textures::read_picture(path, {bytes_of(*bytes), bytes->size()});
-    }
-
-    // Whether the colours the picture is drawn with are all semi-transparent (STP bit) or all solid: palette row 0,
-    // or the texels of a 16-bit picture. Word 0 is transparent and counts as neither.
-    bool stp_uniform(int bpp) const {
-        const std::uint16_t* words = nullptr;
-        std::size_t count = 0;
-        if (bpp <= 8) {
-            if (tim.palette == nullptr || tim.palette_rect == nullptr) return true;
-            words = tim.palette;
-            count = static_cast<std::size_t>(std::max<int>(tim.palette_rect[2], 0));
-        } else if (bpp == 16 && tim.pixel_rect != nullptr) {
-            words = static_cast<const std::uint16_t*>(tim.pixels);
-            count = static_cast<std::size_t>(std::max<int>(tim.pixel_rect[2], 0)) *
-                    static_cast<std::size_t>(std::max<int>(tim.pixel_rect[3], 0));
-        }
-        int seen = 0;  // bit 0: a solid colour, bit 1: a semi-transparent one
-        for (std::size_t i = 0; i < count; ++i)
-            if (words[i] != 0) seen |= (words[i] & 0x8000) ? 2 : 1;
-        return seen != 3;
     }
 
     bool point_sampled_ = false;  // gutterless glyph cells: the step holds it while a font's pictures are put

@@ -32,7 +32,7 @@ const char* PcPaths_ExeDir(void);
  * trailing separator. The same as PcPaths_ExeDir except in a macOS bundle. */
 const char* PcPaths_BinDir(void);
 
-/* The read-only files the package brings (assets/, upscale-models/, ...): a
+/* The read-only files the package brings (assets/, fonts/, ...): a
  * bundle's Contents/Resources/, otherwise the same as PcPaths_ExeDir. */
 const char* PcPaths_ResourceDir(void);
 

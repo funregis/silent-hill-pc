@@ -350,10 +350,6 @@
     "ui.options.value.strong": "Сильно",
     "ui.options.value.aces": "ACES",
     "ui.options.value.reinhard": "Рейнхард",
-    "ui.options.texture_upscale": "ИИ-апскейл текстур",
-    "ui.options.texture_upscale.help": "Экспериментальная функция. Более чёткие текстуры мира, персонажей, предметов и 2D-экранов, один раз созданные нейросетью на видеокарте (Vulkan). Больше x2 не рекомендуется: x4 часто выглядит размазанным. Оригинал: выкл.",
-    "ui.options.texture_upscale.running": "Улучшение идёт в фоне на видеокарте; каждая текстура меняется, как только готова, сначала текстуры текущего места.",
-    "ui.options.texture_upscale.unavailable": "Улучшатель (sh-upscale) здесь не запускается, поэтому остаются оригинальные текстуры.",
     "ui.options.group.voice_chat": "Голосовой чат сетевой игры",
     "ui.options.value.ultra_rtx": "Ultra RTX",
     "ui.options.graphics_preset.vulkan_only": "Этот рендерер не умеет эффекты Vulkan из профиля (HDR, TAA, свет, туман); они выключены.",
@@ -416,7 +412,6 @@
     "ui.options.general": "Общие",
     "ui.options.apply": "Применить",
     "ui.options.apply.help": "Перезапускает игру для настроек, которые ждут перезапуска.",
-    "ui.options.back.help": "Закрывает этот экран.",
-    "ui.options.texture_upscale.warning": "Часть текстур может выглядеть сломанной. Первое преобразование идёт на видеокарте от минут до часа."
+    "ui.options.back.help": "Закрывает этот экран."
   }
 }

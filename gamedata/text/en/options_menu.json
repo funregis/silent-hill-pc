@@ -350,10 +350,6 @@
     "ui.options.value.strong": "Strong",
     "ui.options.value.aces": "ACES",
     "ui.options.value.reinhard": "Reinhard",
-    "ui.options.texture_upscale": "AI Texture Upscaling",
-    "ui.options.texture_upscale.help": "Experimental. Sharper textures for the world, characters, items and 2D screens, made once by a neural network on the graphics card (Vulkan). More than x2 is not recommended: x4 tends to look smeared. Original: off.",
-    "ui.options.texture_upscale.running": "Upscaling in the background on the graphics card; each texture changes as soon as it is ready, those of the current place first.",
-    "ui.options.texture_upscale.unavailable": "The upscaler (sh-upscale) cannot start here, so the original textures stay.",
     "ui.options.group.voice_chat": "Multiplayer Voice Chat",
     "ui.options.value.ultra_rtx": "Ultra RTX",
     "ui.options.graphics_preset.vulkan_only": "This renderer cannot run the preset's Vulkan effects (HDR, TAA, lights, fog); they stay off.",
@@ -416,7 +412,6 @@
     "ui.options.general": "General",
     "ui.options.apply": "Apply",
     "ui.options.apply.help": "Restarts the game for the settings that wait for a restart.",
-    "ui.options.back.help": "Leaves this screen.",
-    "ui.options.texture_upscale.warning": "Some textures may look broken. The first conversion runs on the graphics card and takes minutes to an hour."
+    "ui.options.back.help": "Leaves this screen."
   }
 }

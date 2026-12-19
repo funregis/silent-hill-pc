@@ -9,8 +9,7 @@
 #   opus           static  libopus.a     (BSD-3-Clause, tools/opus/build.sh: Ogg Opus sound of mods)
 #
 # The game's sound goes through SDL3 (AAudio or OpenSL ES), so OpenAL Soft, which the desktop builds link, is not
-# needed. FFmpeg (mod mp4 movies) and ncnn (sh-upscale) are not built for Android: the disc's movies have their own
-# decoder, and the texture upscaler is a desktop tool.
+# needed. FFmpeg (mod mp4 movies) is not built for Android: the disc's movies have their own decoder.
 #
 # Every library is built against the shared C++ runtime (c++_shared), which the APK carries once.
 #

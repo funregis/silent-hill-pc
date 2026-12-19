@@ -6,11 +6,9 @@
 #include <cstdio>
 #include <cstring>
 #include <optional>
-#include <set>
 #include <string>
 #include <vector>
 
-#include "engine/assets/texture_upscale.h"
 #include "engine/effects/named_effects_host.h"
 #include "engine/maps/map_runtime.h"
 #include "engine/vfs/vfs_c.h"
@@ -51,20 +49,9 @@ void ensure_reader() {
     if (!s_init) {
         s_init = true;
         // A palette variant ("X.p03.png") is built from X.png and X.tim.json when no file has that name.
-        // The paths whose last read gave an upscaled picture: those textures get a mip chain.
-        static std::set<std::string, std::less<>> s_upscaled;
         scene::set_file_reader([](std::string_view relative) {
-            auto bytes = png::read_texture_or_variant(std::string(relative), read_gamedata_file);
-            if (bytes) {
-                if (auto upscaled = sh::upscale::find(relative, *bytes)) {
-                    s_upscaled.emplace(relative);
-                    return upscaled;
-                }
-            }
-            if (auto it = s_upscaled.find(relative); it != s_upscaled.end()) s_upscaled.erase(it);
-            return bytes;
+            return png::read_texture_or_variant(std::string(relative), read_gamedata_file);
         });
-        scene::set_mipmap_query([](std::string_view relative) { return s_upscaled.count(relative) != 0; });
         scene::set_mod_file_query([](std::string_view relative) {
             char path[1024];
             return ShVfs_FindModDataFile(std::string(relative).c_str(), path, sizeof(path)) != 0;

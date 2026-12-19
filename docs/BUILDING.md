@@ -44,11 +44,10 @@ cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_DISABLE_FIND_PAC
 | Script | What it builds | What you get |
 | --- | --- | --- |
 | `tools/ffmpeg/build.sh` | the project's minimal LGPL FFmpeg (mp4/mov, H.264, HEVC, AAC) | mp4 movies of mods; the game loads it at run time (a system FFmpeg 6 to 8 works too). Disc movies and mod AVI always work. |
-| `tools/ncnn/build.sh` | ncnn with Vulkan compute, plus the Real-ESRGAN model | the AI texture upscaler `sh-upscale` (`texture_upscale`, [design/RENDER.md](RENDER.md) section 12) |
 | `tools/opus/build.sh <prefix> <build-dir>` | libopus (static) | called by every platform's dependency script; Ogg Opus sound of mods and `import_music = opus` |
-| `tools/linux-deps/build.sh` | OpenAL Soft (shared), libjpeg-turbo (static), Opus (static), FFmpeg and ncnn | everything a release package carries, as the release build does |
+| `tools/linux-deps/build.sh` | OpenAL Soft (shared), libjpeg-turbo (static), Opus (static) and FFmpeg | everything a release package carries, as the release build does |
 
-All of them install into `third_party/deps/linux-x86_64/`, which CMake picks up by itself at the next configure. Without ncnn only `sh-upscale` is missing (CMake prints a warning); another prefix can be given with `-DSH_UPSCALE_NCNN_PREFIX=<dir>`.
+All of them install into `third_party/deps/linux-x86_64/`, which CMake picks up by itself at the next configure.
 
 The multiplayer transport ([coop/](coop/README.md)) needs libdatachannel (MPL-2.0, with its own libjuice, usrsctp and plog) and Mbed TLS (Apache-2.0), built from source inside the build tree: `tools/win-deps/fetch.sh mbedtls libdatachannel` fetches the pinned sources into `third_party/deps/src/`, and the next configure uses them (`SH_COOP_NET`: `AUTO` by default, `ON` requires them, `OFF` leaves them out). Without them the game builds without the network and the Multiplayer menu says so. The servers in `server/` are built separately ([../server/README.md](../server/README.md)).
 
@@ -62,7 +61,6 @@ The multiplayer transport ([coop/](coop/README.md)) needs libdatachannel (MPL-2.
 | `SH_FMV_FFMPEG` | `ON` | the run-time FFmpeg decoder for mod movies |
 | `SH_RHI_SDL3` | `OFF` | make the SPIR-V shader compiler mandatory |
 | `SH_COOP_MASTER_URL` | empty | the multiplayer master server the build lists rooms on ([coop/README.md](coop/README.md)): empty is the project's `https://shpcmasterserver.trustcrypt.com`, another URL (`https://master.example.org`) replaces it, `off` builds without one; a `coop_master_url` line in `config.cfg` overrides it |
-| `SH_UPSCALE_NCNN_PREFIX` | `third_party/deps/<os>-<cpu>` | where `tools/ncnn/build.sh` installed ncnn |
 | `SH_WIN_DEPS_PREFIX` | `third_party/deps/x86_64-w64-mingw32` | the Windows dependency prefix (section 2) |
 
 ### 1.6 Release build as in CI
@@ -108,7 +106,7 @@ tools/ci/package.sh build-win windows dev dist
 
 The GCC runtime is linked statically into every exe (the toolchain file passes `-static -static-libgcc -static-libstdc++`); SDL3, OpenAL Soft and FFmpeg stay DLLs beside the exe (OpenAL Soft and FFmpeg are LGPL, so the user can replace them). The exe does not import the FFmpeg DLLs: it loads them at a mod's first mp4 movie.
 
-Result in `build-win/`: `SilentHillPC-ue.exe`, `SDL3.dll`, `OpenAL32.dll`, the FFmpeg DLLs, `software_gl/` (Mesa llvmpipe, used only when the system has no OpenGL 3.3 driver, [design/RENDER.md](RENDER.md) section 2.2c), `sh-upscale.exe` with `upscale-models/`, `assets/`, `licenses/`, `gamedata/`, `tests/sh_tests.exe`, `tools/sh-import/sh-import.exe`.
+Result in `build-win/`: `SilentHillPC-ue.exe`, `SDL3.dll`, `OpenAL32.dll`, the FFmpeg DLLs, `software_gl/` (Mesa llvmpipe, used only when the system has no OpenGL 3.3 driver, [design/RENDER.md](RENDER.md) section 2.2c), `assets/`, `licenses/`, `gamedata/`, `tests/sh_tests.exe`, `tools/sh-import/sh-import.exe`.
 
 ### 2.3 Dependencies
 
@@ -119,7 +117,6 @@ Result in `build-win/`: `SilentHillPC-ue.exe`, `SDL3.dll`, `OpenAL32.dll`, the F
 | libjpeg-turbo | `3.1.4.1` | static, SIMD via nasm | IJG, BSD-3-Clause, Zlib |
 | Opus | `v1.6.1` | static, without its programs and neural-network extensions (`tools/opus/build.sh`) | BSD-3-Clause |
 | FFmpeg | `n8.1.3` | `avformat`, `avcodec`, `avutil`, `swscale`, `swresample` DLLs (`tools/ffmpeg/build.sh --mingw`) | LGPL-2.1-or-later |
-| ncnn | `20250916` | static, for `sh-upscale` (`tools/ncnn/build.sh --mingw`) | BSD-3-Clause |
 | Mesa llvmpipe | `26.2.6` (mesa-dist-win) | not built: the prebuilt `opengl32.dll` and `libgallium_wgl.dll`, pinned by SHA-256 (`tools/win-deps/software_gl.sh`) | MIT and others |
 
 The full commit hashes are in `tools/win-deps/fetch.sh`; each dependency is pinned by tag and commit, and the script stops if a tag moved. Linux uses the same versions. `build.sh` writes the license texts into `<prefix>/share/sh-licenses/`, and CMake copies them beside the exe.
@@ -171,7 +168,7 @@ Such a build links Homebrew's libraries and runs on the machine that built it.
 
 ### 3.3 Release build as in CI
 
-A package for other Macs carries nothing of Homebrew: SDL3 is compiled statically from the pinned source, `tools/macos-deps/build.sh` builds libjpeg-turbo and Opus (static), the project's LGPL FFmpeg (dylibs named by `@loader_path`, beside the exe) and ncnn for `sh-upscale` into `third_party/deps/darwin-<cpu>/`, which CMake picks up by itself, and fetches MoltenVK (the Khronos release binary, pinned by SHA-256), which goes beside the exe. `MACOSX_DEPLOYMENT_TARGET` is the oldest macOS the binaries run on; the dependencies and the game must be built with the same one.
+A package for other Macs carries nothing of Homebrew: SDL3 is compiled statically from the pinned source, `tools/macos-deps/build.sh` builds libjpeg-turbo and Opus (static), the project's LGPL FFmpeg (dylibs named by `@loader_path`, beside the exe) into `third_party/deps/darwin-<cpu>/`, which CMake picks up by itself, and fetches MoltenVK (the Khronos release binary, pinned by SHA-256), which goes beside the exe. `MACOSX_DEPLOYMENT_TARGET` is the oldest macOS the binaries run on; the dependencies and the game must be built with the same one.
 
 ```sh
 export MACOSX_DEPLOYMENT_TARGET=13.3
@@ -198,7 +195,7 @@ Without a certificate the app is signed ad hoc and not notarized: macOS refuses 
 
 ## 4. Packages
 
-`tools/ci/package.sh <build> <linux|windows|macos> <version> [<out dir>]` writes `SilentHillPC-<version>-<platform>-<cpu>.tar.gz` (Linux, macOS) or `.zip` (Windows); `<cpu>` is `x86_64`, on macOS the build's (`arm64` or `x86_64`; CI builds both, the Intel one natively on an Intel runner): the executable, `sh-import`, `sh-upscale` with its model, the libraries, `assets/`, `config.default.cfg` (the game copies it to `config.cfg` when there is none, so unpacking over an older release keeps the settings), the licenses and `gamedata/` strictly from the files tracked by git. It follows the import tables of every binary to decide which libraries go in, and refuses to write a package in which an imported library is missing or anything disc-derived is present. `python3 -I tools/ci/check_package.py check <archive> <linux|windows|macos> --run` checks a package unpacked into an empty directory. Releases: [DEVELOPMENT.md](DEVELOPMENT.md), section 5.
+`tools/ci/package.sh <build> <linux|windows|macos> <version> [<out dir>]` writes `SilentHillPC-<version>-<platform>-<cpu>.tar.gz` (Linux, macOS) or `.zip` (Windows); `<cpu>` is `x86_64`, on macOS the build's (`arm64` or `x86_64`; CI builds both, the Intel one natively on an Intel runner): the executable, `sh-import`, the libraries, `assets/`, `config.default.cfg` (the game copies it to `config.cfg` when there is none, so unpacking over an older release keeps the settings), the licenses and `gamedata/` strictly from the files tracked by git. It follows the import tables of every binary to decide which libraries go in, and refuses to write a package in which an imported library is missing or anything disc-derived is present. `python3 -I tools/ci/check_package.py check <archive> <linux|windows|macos> --run` checks a package unpacked into an empty directory. Releases: [DEVELOPMENT.md](DEVELOPMENT.md), section 5.
 
 ## 5. Android
 
@@ -222,7 +219,7 @@ The script builds the dependencies of an ABI the first time (`tools/android-deps
 What differs from the desktop build:
 
 - Renderer: Vulkan only. The native Vulkan backend runs on Vulkan 1.1: with dynamic rendering and synchronization2 where the device has them, else with render pass objects and Vulkan 1.0 barriers ([RENDER.md](RENDER.md) 2.2a); when it cannot start, the SDL3 GPU backend takes over (asked without the clip distance, depth clamp and indirect first instance features it would otherwise require, which Mali GPUs lack). The OpenGL backend is desktop GL 3.3 core, which Android lacks (it has OpenGL ES), so `renderer = gl` runs Vulkan, and without Vulkan the game shows a message box (`ui.gpu.no_vulkan`, in every language) and ends.
-- Sound goes through SDL3 (AAudio or OpenSL ES); OpenAL Soft is not linked. FFmpeg (mods' mp4 movies) and the texture upscaler `sh-upscale` are not part of the Android build; the disc's movies have their own decoder.
+- Sound goes through SDL3 (AAudio or OpenSL ES); OpenAL Soft is not linked. FFmpeg (mods' mp4 movies) is not part of the Android build; the disc's movies have their own decoder.
 - The quick setup is skipped (its questions are a desktop's); a restart that a setting asks for ends the game, which the player starts again.
 - The game's root is the app's folder on the shared storage, `Android/data/<app id>/files/` (`getExternalFilesDir`, else the internal files folder): the activity unpacks the APK's `base.zip` there once per build (tracked `gamedata/`, the runtime assets, `config.cfg` only when there is none, the console font, the licenses), and names it in `SH_ANDROID_ROOT` (`src/engine/app/app_bundle.cpp`). The import, `config.cfg`, saves, logs and mods live there. `stdout` and `stderr` go to the system log (`adb logcat -s SilentHillPC`).
 - The disc image is chosen with the system file picker (Storage Access Framework) from the import screen's Browse. A `.zip` of the `.cue` and `.bin` is the way: a picked `.cue` cannot reach its `.bin`. The import screen asks the activity for the picker itself (`SilentHillActivity.pickDocument`, any openable file: no MIME filter, since a provider may report another type for a `.zip` than the system's table and the picker would grey it out) and reads the answer on every turn (`takeDocument`, parsed by `parse_pick_answer` in `src/import/ui/picker.h`): the answer waits in the activity, so a pick also arrives when the system ended the process while the picker was in front and started it again. The picker gives a `content://` URI; the activity opens it on a thread of its own while the screen shows a "Reading ..." note, and since the system lets no file path reach the open document, copies it into the app's folder for the import and deletes the copy afterwards (`SilentHillActivity.openDocument`, `src/engine/app/first_run/picked_document.cpp`). Import with no file chosen says to tap Browse; a path from `--image` or `import_image` that the app may not read says the same (the app reads by path only its own folder).

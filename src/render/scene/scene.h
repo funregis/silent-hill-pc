@@ -369,8 +369,8 @@ Frame& current_frame();
 const std::vector<CellRef>& placed_cells();
 const std::vector<ObjectRef>& placed_objects();
 void set_file_reader(FileReader reader);
-// True when the picture the reader returned last for `relative` is an upscaled one (texture_upscale): such a
-// texture gets a mip chain. Without a query no texture has one.
+// True when the picture the reader returned last for `relative` needs a mip chain beyond what its size asks for.
+// Without a query no texture has one for that reason.
 using MipmapQuery = std::function<bool(std::string_view relative)>;
 void set_mipmap_query(MipmapQuery query);
 // True when the reader takes `relative` from a mod: its meshes are drawn as the mod made them (CellMesh::from_mod).
@@ -411,7 +411,7 @@ void prefetch_area_files(std::span<const AreaPrefetch> files);
 // first use. Null when it cannot be read (logged once).
 std::shared_ptr<const SceneTexture> find_texture(const std::string& path, int palette);
 // The textures of `wanted` that are not loaded yet, decoded (with their mip chains) on several threads: a map's first
-// frame would otherwise decode its upscaled pictures one after another, seconds of a frozen frame. find_texture then
+// frame would otherwise decode its large pictures one after another, seconds of a frozen frame. find_texture then
 // finds them.
 void prefetch_textures(std::span<const std::pair<std::string, int>> wanted);
 // Every frame, the cells around the player (stems, any case): the textures of those cells whose area is read and
@@ -421,7 +421,7 @@ void prefetch_cell_textures(std::span<const std::string> stems);
 // Texture of posed meshes, registered with the first mesh that used the key.
 void add_prelit_texture(std::uint64_t key, int width, int height, const std::uint8_t* rgba);
 std::shared_ptr<const SceneTexture> prelit_texture(std::uint64_t key);
-// A better picture of loaded textures arrived (texture_upscale): the map textures whose path `match` accepts are read
+// A loaded texture's file changed: the map textures whose path `match` accepts are read
 // again at their next use and the posed-mesh texture `key` is registered again by its next mesh, texture by texture,
 // without forget_assets(). The renderer drops its copies of them (take_refreshed_textures).
 void refresh_textures(const std::function<bool(const std::string& path)>& match);

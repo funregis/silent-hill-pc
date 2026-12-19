@@ -350,10 +350,6 @@
     "ui.options.value.strong": "Mocny",
     "ui.options.value.aces": "ACES",
     "ui.options.value.reinhard": "Reinhard",
-    "ui.options.texture_upscale": "Skalowanie tekstur SI",
-    "ui.options.texture_upscale.help": "Funkcja eksperymentalna. Ostrzejsze tekstury świata, postaci, przedmiotów i ekranów 2D, tworzone raz przez sieć neuronową na karcie graficznej (Vulkan). Więcej niż x2 nie jest zalecane: x4 często wygląda na rozmazane. Oryginał: wył.",
-    "ui.options.texture_upscale.running": "Skalowanie trwa w tle na karcie graficznej; każda tekstura zmienia się, gdy tylko jest gotowa, najpierw te z bieżącego miejsca.",
-    "ui.options.texture_upscale.unavailable": "Skaler (sh-upscale) nie może się tu uruchomić, więc zostają oryginalne tekstury.",
     "ui.options.group.voice_chat": "Czat głosowy w grze wieloosobowej",
     "ui.options.value.ultra_rtx": "Ultra RTX",
     "ui.options.graphics_preset.vulkan_only": "Ten renderer nie obsługuje efektów Vulkan profilu (HDR, TAA, światła, mgła); pozostają wyłączone.",
@@ -416,7 +412,6 @@
     "ui.options.general": "Ogólne",
     "ui.options.apply": "Zastosuj",
     "ui.options.apply.help": "Uruchamia grę ponownie dla ustawień, które czekają na restart.",
-    "ui.options.back.help": "Zamyka ten ekran.",
-    "ui.options.texture_upscale.warning": "Część tekstur może wyglądać na uszkodzone. Pierwsza konwersja działa na karcie graficznej od minut do godziny."
+    "ui.options.back.help": "Zamyka ten ekran."
   }
 }

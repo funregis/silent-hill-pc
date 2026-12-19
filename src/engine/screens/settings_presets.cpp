@@ -39,7 +39,7 @@ constexpr std::array<KeyValue, 2> kShadowMediumTable = {{{"shadows", 1.0f}, {"sh
 constexpr std::array<KeyValue, 2> kShadowHighTable = {{{"shadows", 1.0f}, {"shadow_resolution", 2048.0f}}};
 constexpr std::array<KeyValue, 2> kShadowUltraTable = {{{"shadows", 1.0f}, {"shadow_resolution", 4096.0f}}};
 
-// The AI upscalings (model_upscaling, texture_upscale) are no preset's: the player sets them.
+// Model upscaling (model_upscaling) is no preset's: the player sets it.
 constexpr std::array<std::string_view, 38> kPresetKeys = {
     "native_resolution", "scaling", "dithering", "texture_filter", "msaa", "flashlight_mode",
     "shadows", "deband", "soft_highlights", "post_process", "post_process_intensity", "tonemap",

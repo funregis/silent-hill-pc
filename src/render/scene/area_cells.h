@@ -81,7 +81,7 @@ struct SceneTexture {
     int width = 0;
     int height = 0;
     std::vector<std::uint8_t> rgba;
-    // An upscaled picture (texture_upscale) or a large one of a mod: drawn with a mip chain, so far surfaces do not shimmer.
+    // A large picture of a mod: drawn with a mip chain, so far surfaces do not shimmer.
     bool mipmapped = false;
     // Its mip_levels() when they were made ahead of the upload (prefetch_textures); empty: made at the upload.
     std::vector<SceneTexture> levels;

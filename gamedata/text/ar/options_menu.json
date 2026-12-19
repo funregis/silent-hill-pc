@@ -350,10 +350,6 @@
     "ui.options.value.strong": "قوي",
     "ui.options.value.aces": "ACES",
     "ui.options.value.reinhard": "راينهارد",
-    "ui.options.texture_upscale": "تكبير القوام الذكي",
-    "ui.options.texture_upscale.help": "ميزة تجريبية. قوام أوضح للعالم والشخصيات والأغراض والشاشات ثنائية الأبعاد، تصنعه مرة واحدة شبكة عصبية على بطاقة الرسوميات (Vulkan). لا يُنصح بأكثر من x2: يبدو x4 غالبًا ملطخًا. الأصلي: إيقاف.",
-    "ui.options.texture_upscale.running": "يجري التكبير في الخلفية على بطاقة الرسوميات؛ يتغير كل قوام فور جاهزيته، وقوام المكان الحالي أولًا.",
-    "ui.options.texture_upscale.unavailable": "لا يمكن تشغيل أداة التكبير (sh-upscale) هنا، لذا تبقى القوام الأصلية.",
     "ui.options.group.voice_chat": "الدردشة الصوتية في اللعب الجماعي",
     "ui.options.value.ultra_rtx": "Ultra RTX",
     "ui.options.graphics_preset.vulkan_only": "لا يستطيع هذا العارض تشغيل تأثيرات Vulkan في الإعداد (HDR وTAA والأضواء والضباب)؛ تبقى معطّلة.",
@@ -416,7 +412,6 @@
     "ui.options.general": "عام",
     "ui.options.apply": "تطبيق",
     "ui.options.apply.help": "يعيد تشغيل اللعبة للإعدادات التي تنتظر إعادة التشغيل.",
-    "ui.options.back.help": "يغادر هذه الشاشة.",
-    "ui.options.texture_upscale.warning": "قد تبدو بعض الأنسجة مكسورة. يجري التحويل الأول على بطاقة الرسوميات ويستغرق من دقائق إلى ساعة."
+    "ui.options.back.help": "يغادر هذه الشاشة."
   }
 }

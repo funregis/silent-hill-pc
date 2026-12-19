@@ -162,10 +162,6 @@ bool ImageStep::vram(ImageStepHost& host, const ImageRequest& r, int resume, con
         }
     }
 
-    if (!replaced && resume == 0 && bpp > 0 && !r.font16 && !r.font24) {
-        replaced = host.vram_upscaled(pixels, palette_x, palette_y, bpp);
-    }
-
     if (!replaced && bpp > 0 && host.pack_entries()) {
         const int palette_width = has_palette ? r.palette->w : 0;
         const int rows = clamp_rows(has_palette ? palette.h : 1, spec_.vram_rows);

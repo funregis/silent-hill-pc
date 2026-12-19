@@ -350,10 +350,6 @@
     "ui.options.value.strong": "Stark",
     "ui.options.value.aces": "ACES",
     "ui.options.value.reinhard": "Reinhard",
-    "ui.options.texture_upscale": "KI-Textur-Upscaling",
-    "ui.options.texture_upscale.help": "Experimentell. Schärfere Texturen für Welt, Figuren, Gegenstände und 2D-Bildschirme, einmalig von einem neuronalen Netz auf der Grafikkarte (Vulkan) erstellt. Mehr als x2 wird nicht empfohlen: x4 wirkt oft verschmiert. Original: aus.",
-    "ui.options.texture_upscale.running": "Hochskalierung läuft im Hintergrund auf der Grafikkarte; jede Textur wechselt, sobald sie fertig ist, die des aktuellen Ortes zuerst.",
-    "ui.options.texture_upscale.unavailable": "Der Hochskalierer (sh-upscale) kann hier nicht starten, daher bleiben die Originaltexturen.",
     "ui.options.group.voice_chat": "Mehrspieler-Sprachchat",
     "ui.options.value.ultra_rtx": "Ultra RTX",
     "ui.options.graphics_preset.vulkan_only": "Dieser Renderer kann die Vulkan-Effekte der Stufe (HDR, TAA, Licht, Nebel) nicht; sie bleiben aus.",
@@ -416,7 +412,6 @@
     "ui.options.general": "Allgemein",
     "ui.options.apply": "Übernehmen",
     "ui.options.apply.help": "Startet das Spiel für die Einstellungen neu, die auf einen Neustart warten.",
-    "ui.options.back.help": "Verlässt diesen Bildschirm.",
-    "ui.options.texture_upscale.warning": "Manche Texturen können fehlerhaft aussehen. Die erste Umwandlung läuft auf der Grafikkarte, Minuten bis eine Stunde."
+    "ui.options.back.help": "Verlässt diesen Bildschirm."
   }
 }

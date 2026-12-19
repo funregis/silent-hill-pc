@@ -127,8 +127,9 @@ SH_TEST(settings_presets_preset_match)
         for (std::string_view k : pr::preset_keys()) found = found || k == key;
         SH_CHECK(found);
     }
-    // The AI upscalings are the player's own settings: no preset sets them, and they never make the preset Custom.
-    for (std::string_view key : {"model_upscaling", "texture_upscale", "ground_relief"}) {
+    // Model upscaling and ground relief are the player's own settings: no preset sets them, and they never make the
+    // preset Custom.
+    for (std::string_view key : {"model_upscaling", "ground_relief"}) {
         for (std::string_view k : pr::preset_keys()) SH_CHECK(k != key);
     }
     SH_CHECK(pr::value_name("load_screen_trail", 0) == "off");

@@ -54,17 +54,14 @@ MACHO_MAGICS = {b"\xcf\xfa\xed\xfe", b"\xce\xfa\xed\xfe", b"\xca\xfe\xba\xbe", b
 FORBIDDEN_PATHS = ("gamedata/raw", "gamedata/convert", "gamedata/tables", "gamedata/version.cfg", "gamedata/save",
                    "gamedata.legacy", "data", "logs", ".savegames")
 FORBIDDEN_SUFFIXES = (".cue", ".iso", ".img", ".str", ".xa", ".tim", ".glb", ".vab", ".dmo", ".bin")
-# The upscaler's network weights are ncnn .bin files (tools/ncnn/build.sh), not a disc's.
-MODEL_DIR = "upscale-models/"
 
 REQUIRED = {
     "common": ["config.default.cfg", "gamecontrollerdb.txt", "LICENSE.txt", "COPYRIGHT.md", "README.md", "gamedata/game.json",
-               "assets/icon/app_128.png", "fonts/JetBrainsMonoNL-Regular.ttf", "upscale-models/realesrgan-x4plus.param",
-               "upscale-models/realesrgan-x4plus.bin", "licenses/LICENSE-ncnn.txt", "licenses/LICENSE-Real-ESRGAN.txt"],
-    "windows": ["SilentHillPC-ue.exe", "sh-import.exe", "sh-upscale.exe", "software_gl/opengl32.dll",
+               "assets/icon/app_128.png", "fonts/JetBrainsMonoNL-Regular.ttf"],
+    "windows": ["SilentHillPC-ue.exe", "sh-import.exe", "software_gl/opengl32.dll",
                 "licenses/LICENSE-Mesa-MIT.txt"],
-    "linux": ["SilentHillPC-ue", "sh-import", "sh-upscale", "install-desktop.sh", "silent-hill-pc.desktop.in"],
-    "macos": ["SilentHillPC-ue", "sh-import", "sh-upscale", "libMoltenVK.dylib", "licenses/LICENSE-MoltenVK.txt"],
+    "linux": ["SilentHillPC-ue", "sh-import", "install-desktop.sh", "silent-hill-pc.desktop.in"],
+    "macos": ["SilentHillPC-ue", "sh-import", "libMoltenVK.dylib", "licenses/LICENSE-MoltenVK.txt"],
 }
 PLATFORMS = ("linux", "windows", "macos")
 
@@ -273,8 +270,7 @@ def check(target, platform, run):
         for directory, dirs, files in os.walk(root):
             for name in dirs + files:
                 rel = os.path.relpath(os.path.join(directory, name), root).replace(os.sep, "/")
-                if rel in FORBIDDEN_PATHS or (name.lower().endswith(FORBIDDEN_SUFFIXES) and
-                                              not rel.startswith(MODEL_DIR)):
+                if rel in FORBIDDEN_PATHS or name.lower().endswith(FORBIDDEN_SUFFIXES):
                     errors.append(f"disc-derived or run-time content in the package: {rel}")
 
         found = binaries(root, platform)

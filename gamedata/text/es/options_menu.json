@@ -350,10 +350,6 @@
     "ui.options.value.strong": "Fuerte",
     "ui.options.value.aces": "ACES",
     "ui.options.value.reinhard": "Reinhard",
-    "ui.options.texture_upscale": "Texturas con IA",
-    "ui.options.texture_upscale.help": "Experimental. Texturas más nítidas para el mundo, los personajes, los objetos y las pantallas 2D, creadas una vez por una red neuronal en la tarjeta gráfica (Vulkan). No se recomienda más de x2: x4 suele verse emborronado. Original: desactivado.",
-    "ui.options.texture_upscale.running": "Escalando en segundo plano en la tarjeta gráfica; cada textura cambia en cuanto está lista, primero las del lugar actual.",
-    "ui.options.texture_upscale.unavailable": "El escalador (sh-upscale) no puede iniciarse aquí, así que se mantienen las texturas originales.",
     "ui.options.group.voice_chat": "Chat de voz multijugador",
     "ui.options.value.ultra_rtx": "Ultra RTX",
     "ui.options.graphics_preset.vulkan_only": "Este renderizador no puede usar los efectos Vulkan del ajuste (HDR, TAA, luces, niebla); quedan desactivados.",
@@ -416,7 +412,6 @@
     "ui.options.general": "General",
     "ui.options.apply": "Aplicar",
     "ui.options.apply.help": "Reinicia el juego para los ajustes que esperan un reinicio.",
-    "ui.options.back.help": "Sale de esta pantalla.",
-    "ui.options.texture_upscale.warning": "Algunas texturas pueden verse rotas. La primera conversión se hace en la tarjeta gráfica y tarda de minutos a una hora."
+    "ui.options.back.help": "Sale de esta pantalla."
   }
 }

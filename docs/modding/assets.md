@@ -20,21 +20,6 @@ Rules:
 - For pictures the game draws from video memory (2D screens, fonts, effects), `.dds` (BC7) may be used instead of `.png`, and wins over it. Textures of glb models are PNG only.
 - The same picture also replaces the texture of the imported glb model, because the image URIs inside the glb point into `convert/textures/`.
 
-AI texture upscaling (Options > Graphics, `texture_upscale`, experimental) never touches a mod's picture: a texture a mod replaces (`.png` or `.dds` under `convert/textures/`, or the disc's TIM) is drawn exactly as the mod made it, at any size, and is not sent through the network nor swapped for an upscaled copy of the game's picture; the upscaler skips it. The upscaled copies are made only of the imported pictures, and only used while the bytes the game reads are those of the imported file.
-
-Lettering: textures with letters (signs, paper maps, notes, posters) would be repainted by the upscaling network, so `config/texture_upscale.json` lists them and they are scaled with a plain filter instead. A mod that adds a picture with lettering to a texture the list does not have adds an entry with a patch of the same path; records merge by `name`:
-
-```json
-{
-  "lettering": [
-    {"name": "BG/THR0301F", "description": "the whole page: street signs"},
-    {"name": "TIM/ALESSA", "rects": [[184, 184, 52, 26]], "description": "only the signature"}
-  ]
-}
-```
-
-`name` is `<FOLDER>/<NAME>` (it covers the palette variants `<NAME>.<label>` too); without `rects` the whole picture is filtered, with `rects` (`[x, y, w, h]` in texels of the imported picture) only those rectangles. `{"name": "...", "$remove": true}` takes an entry out. The upscaler makes a changed entry's picture again on the next start.
-
 Check: `mods files <id>` shows the line `replace convert/textures/CHARA/HERO.png`. The built-in texture viewer shows every loaded texture, its palettes and what uses it ([tools.md](tools.md#asset-panels)).
 
 ## Character models

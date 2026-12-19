@@ -1,5 +1,4 @@
 #include "engine/assets/skin_model.h"
-#include "engine/assets/texture_upscale.h"
 #include "formats/png/palette_variant.h"
 
 #include "formats/common/json.h"
@@ -104,14 +103,10 @@ bool decode_rgba(const std::vector<std::uint8_t>& bytes, SkinTexture& out) {
 }
 
 // The picture of a texture file: a palette variant is not a file but the base PNG with a CLUT row of the .tim.json
-// (palette_variant.h); the upscaled picture when texture_upscale has one.
+// (palette_variant.h).
 std::optional<std::vector<std::uint8_t>> texture_bytes(const fs::path& file) {
-    auto bytes = sh::png::read_texture_or_variant(file.generic_string(),
-                                                  [](const std::string& p) { return read_file(fs::path(p)); });
-    if (bytes) {
-        if (auto upscaled = sh::upscale::find(file.generic_string(), *bytes)) bytes = std::move(upscaled);
-    }
-    return bytes;
+    return sh::png::read_texture_or_variant(file.generic_string(),
+                                            [](const std::string& p) { return read_file(fs::path(p)); });
 }
 
 // Column-major 4x4 times a point / a direction.

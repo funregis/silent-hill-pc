@@ -26,9 +26,6 @@ DEPS=(
     "libjpeg-turbo|https://github.com/libjpeg-turbo/libjpeg-turbo.git|3.1.4.1|9217719d3a58633923b096af4c1d50d304768a64|IJG AND BSD-3-Clause AND Zlib"
     # Mod FMV replacements in mp4; built LGPL-only by tools/ffmpeg/build.sh.
     "FFmpeg|https://github.com/FFmpeg/FFmpeg.git|n8.1.3|1041abdc962f4cc4f394aa8de9dc5236c0c3b9e7|LGPL-2.1-or-later"
-    # AI texture upscaling (tools/sh-upscale, docs/RENDER.md section 12), built by tools/ncnn/build.sh.
-    # Its Vulkan shaders are compiled by the glslang it carries as a submodule.
-    "ncnn|https://github.com/Tencent/ncnn.git|20250916|c4193aadbbb56582aa87b1850dd3d98fb8fd936d|BSD-3-Clause|glslang"
     # Opus audio in mods and the opus music export (Ogg Opus; the Ogg layer is the engine's own, formats/ogg_opus).
     "opus|https://github.com/xiph/opus.git|v1.6.1|22244de5a79bd1d6d623c32e72bf1954b56235be|BSD-3-Clause"
     # Multiplayer (docs/coop/architecture.md): WebRTC data channels without media, and the TLS/crypto library they

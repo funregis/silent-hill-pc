@@ -39,7 +39,7 @@ struct PresetValues
     float renderScale;
     int   shadowMapSize;
     int   shadowFilter;
-    // The features of RENDER.md section 14; all but texture_upscale need the native Vulkan renderer, which
+    // The features of RENDER.md section 14; they need the native Vulkan renderer, which
     // ignores them elsewhere (the Options rows say why).
     int   hdrFrame;
     int   hdrTonemap;
@@ -61,8 +61,8 @@ constexpr std::array<std::string_view, RENDER_PRESET_COUNT> kNames = {
     "original", "enhanced", "high", "ultra", "ultra_rtx", "mobile", "custom",
 };
 
-// The presets that also turned the AI upscalings on, until those became a setting of their own (texture_upscale,
-// model_upscaling): a config.cfg that names one reads as the preset under it with both upscalings on.
+// The presets that also turned the AI upscalings on, until those became settings of their own (model_upscaling; the
+// texture upscaler is gone): a config.cfg that names one reads as the preset under it with model upscaling on.
 struct RetiredName {
     std::string_view name;
     int preset;
@@ -94,9 +94,8 @@ constexpr std::array<RetiredName, 2> kRetiredNames = {{
 // occlusion and the map's lamps; ultra the sun's shadows, the volumetric fog with
 // god rays, flake shadows, the extra lamps; ultra_rtx ray tracing.
 // TAA and MSAA never meet: the native Vulkan backend has no multisampled targets,
-// so MSAA serves GL and SDL3 GPU, TAA the native backend. The AI upscalings of models and
-// textures are experimental and not to everyone's taste: no preset sets them, the player
-// does (texture_upscale, model_upscaling).
+// so MSAA serves GL and SDL3 GPU, TAA the native backend. Model upscaling is experimental
+// and not to everyone's taste: no preset sets it, the player does (model_upscaling).
 constexpr PresetValues kOriginal = {
     .nativeResolution = 0, .scaling = 2, .dithering = 1, .textureFilter = 0,
     .msaaSamples = 0, .flashlightMode = 0, .shadows = 0, .deband = 0,
@@ -440,11 +439,9 @@ extern "C" void RenderPreset_Apply(int preset, sh::config::Settings* cfg) {
 
 extern "C" void RenderPreset_PlatformLimits(sh::config::Settings* cfg) {
 #ifdef __ANDROID__
-    // A phone or tablet has no AI upscaling (no sh-upscale beside the game, and the model upscaler's tessellation is
-    // too heavy there), no ray tracing (38 ms a frame for the trace alone on an Adreno 750) and no anisotropic
-    // filtering (kPhoneTextureFilterMax). Every preset reads without them, so a saved ultra_rtx is ultra there.
+    // A phone or tablet has no model upscaling (its tessellation is too heavy there), no ray tracing (38 ms a frame
+    // for the trace alone on an Adreno 750) and no anisotropic filtering (kPhoneTextureFilterMax). Every preset reads without them, so a saved ultra_rtx is ultra there.
     cfg->modelUpscaling = 0;
-    cfg->textureUpscale = 0;
     cfg->rayTracing = 0;
     cfg->rtShadows = 0;
     cfg->rtReflections = 0;

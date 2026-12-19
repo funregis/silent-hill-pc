@@ -350,10 +350,6 @@
     "ui.options.value.strong": "强",
     "ui.options.value.aces": "ACES",
     "ui.options.value.reinhard": "Reinhard",
-    "ui.options.texture_upscale": "AI 纹理放大",
-    "ui.options.texture_upscale.help": "实验性功能。由显卡上的神经网络（Vulkan）一次性生成更清晰的场景、角色、物品和 2D 画面纹理。不建议超过 x2：x4 往往看起来发糊。原版：关。",
-    "ui.options.texture_upscale.running": "正在显卡上后台放大；每张纹理一完成就会替换，当前地点的纹理优先。",
-    "ui.options.texture_upscale.unavailable": "放大工具（sh-upscale）无法在此启动，因此保留原始纹理。",
     "ui.options.group.voice_chat": "多人游戏语音聊天",
     "ui.options.value.ultra_rtx": "Ultra RTX",
     "ui.options.graphics_preset.vulkan_only": "此渲染器无法运行该预设的 Vulkan 效果（HDR、TAA、灯光、雾），这些效果保持关闭。",
@@ -416,7 +412,6 @@
     "ui.options.general": "常规",
     "ui.options.apply": "应用",
     "ui.options.apply.help": "为等待重启的设置重新启动游戏。",
-    "ui.options.back.help": "离开此画面。",
-    "ui.options.texture_upscale.warning": "部分纹理可能显示异常。首次转换在显卡上进行，需要几分钟到一小时。"
+    "ui.options.back.help": "离开此画面。"
   }
 }

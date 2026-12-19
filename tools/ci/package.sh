@@ -77,13 +77,6 @@ mkdir -p "$STAGE/licenses"
 
 cp "$BUILD/SilentHillPC-ue$EXE" "$STAGE/"
 cp "$BUILD/tools/sh-import/sh-import$EXE" "$STAGE/"
-# The AI texture upscaler and its model (tools/ncnn/build.sh, run by the dependency builds); its licenses come with
-# the build's licenses/ below.
-need "$BUILD/sh-upscale$EXE"
-need "$BUILD/upscale-models"
-cp "$BUILD/sh-upscale$EXE" "$STAGE/"
-cp -r "$BUILD/upscale-models" "$STAGE/"
-[[ "$PLATFORM" == linux ]] && strip --strip-unneeded "$STAGE/sh-upscale"
 
 # Apple silicon runs no unsigned code, and strip breaks the linker's ad-hoc signature: sign again (ad hoc).
 macos_strip() {
@@ -121,7 +114,7 @@ if [[ "$PLATFORM" == windows ]]; then
     CXX="$(build_cxx)"
     SEARCH+=("$DEPS/bin")
 elif [[ "$PLATFORM" == macos ]]; then
-    macos_strip "$STAGE/SilentHillPC-ue" "$STAGE/sh-import" "$STAGE/sh-upscale"
+    macos_strip "$STAGE/SilentHillPC-ue" "$STAGE/sh-import"
     # The project's FFmpeg (mod mp4 movies), opened from the exe's directory by the game; nothing imports it.
     libs=("$BUILD"/lib*.dylib)
     (( ${#libs[@]} )) && cp "${libs[@]}" "$STAGE/"

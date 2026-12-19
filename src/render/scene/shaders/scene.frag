@@ -86,7 +86,7 @@ SH_UBO(2) uniform SceneMaterial {
                      // model (item preview: no world fog, no flashlight)
     vec4 u_rt;       // ray-traced results bound (native Vulkan): x flashlight shadow, y reflection (2: mirror rays,
                      // not only highlights), z bounce light; w: the share of the draw's pixels left out (a ghost)
-    vec4 u_mat2;     // x: mip levels of the texture (above 1 only for an upscaled one, texture_upscale), y and z: the
+    vec4 u_mat2;     // x: mip levels of the texture (above 1 only for a large one of a mod), y and z: the
                      // low and high 16 bits of the mask of the map lights that can reach the draw, w: the water's
                      // mirrored picture under it (1), or a flashlight holder's own body (2: of the frame's own
                      // beam, 3 + i: of u_bPos[i])
@@ -843,7 +843,7 @@ vec4 SampleLevel(int level, bool linear) {
     return vec4(rgb / cov, (stpw * 2.0 > cov) ? 0.5 : 1.0);
 }
 
-// A texture with one level (every texture but an upscaled one, texture_upscale) is the level as it is. An upscaled
+// A texture with one level (every texture but a large one of a mod) is the level as it is. A large
 // one is minified at a distance: the level comes from the screen footprint of a texel of level 0, each level is
 // filtered as above (its box scaled with it, so no neighbouring cell of the atlas is read), and two levels blend
 // for the linear filters. Alpha keeps its classes: it is the nearer level's.

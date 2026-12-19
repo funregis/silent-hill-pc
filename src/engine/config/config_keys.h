@@ -231,7 +231,6 @@ inline constexpr Setting kSettings[] = {
     keys::flag("dithering", &keys::C::dithering, 1, "the console's ordered dither").then(Hook::DitherKey),
     keys::whole("texture_filter", &keys::C::textureFilter, 0, 0, 6, "0 point, 1 bilinear, 2 trilinear, 3..6 anisotropic")
         .then(Hook::DitherKey),
-    keys::whole("texture_upscale", &keys::C::textureUpscale, 0, 0, 4, "AI upscaled textures: 0 off, 2, 4"),
     keys::flag("image_adjust_scope", &keys::C::imageAdjustScope, 1, "brightness, contrast, saturation: 1 world frames only"),
     keys::flag("native_resolution", &keys::C::nativeResolution, 0, "render at the console's own resolution"),
     keys::whole_or("scaling", &keys::C::scaling, 2, 0, 3, 2, "upscale: 0 integer, 1 nearest, 2 bilinear, 3 sharp"),

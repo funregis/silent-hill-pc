@@ -350,10 +350,6 @@
     "ui.options.value.strong": "Forte",
     "ui.options.value.aces": "ACES",
     "ui.options.value.reinhard": "Reinhard",
-    "ui.options.texture_upscale": "Upscaling IA texture",
-    "ui.options.texture_upscale.help": "Sperimentale. Texture più nitide per il mondo, i personaggi, gli oggetti e le schermate 2D, create una volta da una rete neurale sulla scheda video (Vulkan). Oltre x2 è sconsigliato: x4 tende a sembrare impastato. Originale: no.",
-    "ui.options.texture_upscale.running": "Upscaling in background sulla scheda video; ogni texture cambia appena è pronta, prima quelle del luogo attuale.",
-    "ui.options.texture_upscale.unavailable": "L'upscaler (sh-upscale) non può avviarsi qui, quindi restano le texture originali.",
     "ui.options.group.voice_chat": "Chat vocale multigiocatore",
     "ui.options.value.ultra_rtx": "Ultra RTX",
     "ui.options.graphics_preset.vulkan_only": "Questo renderer non può usare gli effetti Vulkan del profilo (HDR, TAA, luci, nebbia); restano spenti.",
@@ -416,7 +412,6 @@
     "ui.options.general": "Generale",
     "ui.options.apply": "Applica",
     "ui.options.apply.help": "Riavvia il gioco per le impostazioni che attendono un riavvio.",
-    "ui.options.back.help": "Esce da questa schermata.",
-    "ui.options.texture_upscale.warning": "Alcune texture possono apparire rovinate. La prima conversione avviene sulla scheda grafica e dura da minuti a un’ora."
+    "ui.options.back.help": "Esce da questa schermata."
   }
 }

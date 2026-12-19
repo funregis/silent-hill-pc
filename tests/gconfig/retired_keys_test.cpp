@@ -84,7 +84,8 @@ SH_TEST(retired_keys_old_config_lines_are_skipped) {
         "hero_light = 2\n"
         "hero_light_flashlight = 0\n"
         "water_style = enhanced\n"
-        "water_quality = high\n";
+        "water_quality = high\n"
+        "texture_upscale = 4\n";
     int retired = 0, other = 0;
     std::istringstream in(text);
     for (std::string line; std::getline(in, line);) {

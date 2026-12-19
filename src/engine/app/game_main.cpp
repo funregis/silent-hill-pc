@@ -34,7 +34,6 @@
 #include "engine/app/first_run/first_run.h"
 #include "engine/app/quick_setup/hardware_probe.h"
 #include "engine/app/quick_setup/quick_setup.h"
-#include "engine/app/texture_upscale_run.h"
 #include "engine/app/game_data_dir.h"
 #include "engine/app/loader/game_files.h"
 #include "engine/app/map_info_tables.h"
@@ -972,7 +971,6 @@ int main(int argc, char* argv[]) {
         print_mods(editor.map);
         return 0;
     }
-    sh::app::apply_texture_upscale(sh::config::settings().textureUpscale);
 
     connect_shader_overrides();
     load_names_and_items(gamedata);

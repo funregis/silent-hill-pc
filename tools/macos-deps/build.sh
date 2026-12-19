@@ -7,8 +7,7 @@
 #   opus           static  libopus.a (BSD-3-Clause, tools/opus/build.sh: Ogg Opus sound of mods)
 #   FFmpeg         shared  libav*.N.dylib, libsw*.N.dylib (LGPL, tools/ffmpeg/build.sh; install names
 #                          @loader_path/..., so they find each other beside the exe)
-#   ncnn           static  for sh-upscale, with the Real-ESRGAN model (tools/ncnn/build.sh)
-#   MoltenVK       shared  libMoltenVK.dylib, Vulkan over Metal for renderer = vulkan and sh-upscale. Not built: the
+#   MoltenVK       shared  libMoltenVK.dylib, Vulkan over Metal for renderer = vulkan. Not built: the
 #                          Khronos release binary (universal, macOS 12+), pinned by version and SHA-256
 #
 # OpenAL and OpenGL are the system's frameworks. SDL3 is not built here: the release build compiles it statically
@@ -85,9 +84,6 @@ sha_ok "$MVK_DYLIB_SHA256" "$mvk_dir/MoltenVK/MoltenVK/dynamic/dylib/macOS/libMo
     || { echo "macos-deps: libMoltenVK.dylib hash mismatch" >&2; exit 1; }
 cp "$mvk_dir/MoltenVK/MoltenVK/dynamic/dylib/macOS/libMoltenVK.dylib" "$PREFIX/lib/"
 cp "$mvk_dir/MoltenVK/LICENSE" "$LIC/LICENSE-MoltenVK.txt"
-
-# The texture upscaler's ncnn and model (sh-upscale); writes its license texts into $LIC.
-SH_LINUX_DEPS_PREFIX="$PREFIX" JOBS="$JOBS" "$ROOT/tools/ncnn/build.sh"
 
 echo "build: installed into $PREFIX"
 ls "$PREFIX/lib"

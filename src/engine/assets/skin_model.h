@@ -130,7 +130,7 @@ std::filesystem::path below_convert(const std::filesystem::path& path);
 // Game bone of a joint name ("bone07" -> 7), or -1.
 int bone_of_joint_name(std::string_view name);
 
-// The picture of `tex` read again from its file (texture_upscale: a better one arrived); false leaves it as it was.
+// The picture of `tex` read again from its file (the file changed); false leaves it as it was.
 bool reload_skin_texture(SkinTexture& tex);
 
 // A model worn on the skeleton of another character than the one it was made for, described by a manifest

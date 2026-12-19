@@ -228,8 +228,7 @@ define_group("fog", {
     vulkan(setting("god_rays")),
 })
 
--- The AI upscalers are a desktop's: a phone or tablet has neither (src/engine/app/texture_upscale.cpp). AI Upscaling is
--- no part of a preset: it stays as the player set it, and while it is on a warning in red says what it costs.
+-- Model upscaling is a desktop's (a phone or tablet has none) and no part of a preset: it stays as the player set it.
 define_group("textures", {
     vulkan(setting("upscaler")),
     vulkan(setting("upscale_quality")),
@@ -239,11 +238,6 @@ define_group("textures", {
     setting("texture_filter"),
     desktop(vulkan(setting("model_upscaling"))),
     desktop(vulkan(setting("ground_relief"))),
-    desktop(setting("texture_upscale")),
-    desktop(only({
-        kind = "info", id = "texture_upscale.warning", small = true, cut = "wrap", value_tone = "warning",
-        label = "ui.options.texture_upscale.warning",
-    }, { key = "texture_upscale", none = { 0 } })),
 })
 
 -- KHR ray tracing; the effects show while the master row is on. A phone or tablet has none: the trace alone took

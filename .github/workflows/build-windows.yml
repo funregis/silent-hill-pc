@@ -60,7 +60,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: third_party/deps
-          key: ${{ github.event.repository.name }}-win-deps-trixie-${{ hashFiles('tools/win-deps/*.sh', 'tools/ffmpeg/build.sh', 'tools/ncnn/build.sh', 'tools/opus/build.sh', 'cmake/toolchains/mingw-w64-x86_64.cmake') }}
+          key: ${{ github.event.repository.name }}-win-deps-trixie-${{ hashFiles('tools/win-deps/*.sh', 'tools/ffmpeg/build.sh', 'tools/opus/build.sh', 'cmake/toolchains/mingw-w64-x86_64.cmake') }}
 
       - name: Build dependencies
         run: tools/win-deps/build.sh

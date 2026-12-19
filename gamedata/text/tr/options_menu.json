@@ -350,10 +350,6 @@
     "ui.options.value.strong": "Güçlü",
     "ui.options.value.aces": "ACES",
     "ui.options.value.reinhard": "Reinhard",
-    "ui.options.texture_upscale": "YZ doku büyütme",
-    "ui.options.texture_upscale.help": "Deneysel. Dünya, karakterler, eşyalar ve 2D ekranlar için daha keskin dokular; ekran kartında (Vulkan) bir sinir ağı tarafından bir kez oluşturulur. x2'den fazlası önerilmez: x4 çoğu zaman bulanık görünür. Orijinal: kapalı.",
-    "ui.options.texture_upscale.running": "Büyütme ekran kartında arka planda sürüyor; her doku hazır olur olmaz değişir, önce bulunduğun yerinkiler.",
-    "ui.options.texture_upscale.unavailable": "Büyütücü (sh-upscale) burada başlatılamıyor, bu yüzden orijinal dokular kalıyor.",
     "ui.options.group.voice_chat": "Çok Oyunculu Sesli Sohbet",
     "ui.options.value.ultra_rtx": "Ultra RTX",
     "ui.options.graphics_preset.vulkan_only": "Bu işleyici ön ayarın Vulkan efektlerini (HDR, TAA, ışıklar, sis) çalıştıramaz; kapalı kalırlar.",
@@ -416,7 +412,6 @@
     "ui.options.general": "Genel",
     "ui.options.apply": "Uygula",
     "ui.options.apply.help": "Yeniden başlatma bekleyen ayarlar için oyunu yeniden başlatır.",
-    "ui.options.back.help": "Bu ekrandan çıkar.",
-    "ui.options.texture_upscale.warning": "Bazı dokular bozuk görünebilir. İlk dönüştürme ekran kartında yapılır ve dakikalardan bir saate kadar sürer."
+    "ui.options.back.help": "Bu ekrandan çıkar."
   }
 }

@@ -3,7 +3,7 @@
 # from the checked tar.gz package of tools/ci/package.sh (so check_package.py has seen every file), never from a
 # build folder.
 #
-#   Contents/MacOS/      SilentHillPC-ue, sh-import, sh-upscale, the FFmpeg dylibs, libMoltenVK.dylib
+#   Contents/MacOS/      SilentHillPC-ue, sh-import, the FFmpeg dylibs, libMoltenVK.dylib
 #   Contents/Resources/  everything else of the package (assets/, gamedata/, fonts/, licenses/, config.default.cfg, ...)
 #
 # A bundle cannot be written to: started from it, the game keeps its root in ~/Library/Application Support/
@@ -47,7 +47,7 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 
 # Code into MacOS/, the rest into Resources/.
 shopt -s nullglob
-for f in "$PKG/SilentHillPC-ue" "$PKG/sh-import" "$PKG/sh-upscale" "$PKG"/*.dylib; do
+for f in "$PKG/SilentHillPC-ue" "$PKG/sh-import" "$PKG"/*.dylib; do
     mv "$f" "$APP/Contents/MacOS/"
 done
 shopt -u nullglob

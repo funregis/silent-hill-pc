@@ -23,8 +23,7 @@ constexpr double kSettleSeconds = 3.0;
 constexpr double kSlowSettleSeconds = 6.0;
 
 bool slow_key(const std::string& key) {
-    return key == "texture_upscale" || key == "render_scale" || key == "model_upscaling" || key == "ray_tracing" ||
-           key == "upscaler";
+    return key == "render_scale" || key == "model_upscaling" || key == "ray_tracing" || key == "upscaler";
 }
 
 struct Step {
@@ -131,7 +130,6 @@ const std::vector<PerfBenchFeature>& perf_bench_features() {
         {"fsr", "upscaler", 6, 2},
         {"scale", "render_scale", 1.0f, 0.5f},
         {"model_upscaling", "model_upscaling", 1, 0},
-        {"texture_upscale", "texture_upscale", 2, 0},
         {"extra_lights", "extra_lights", 1, 0},
         {"map_lights", "map_lights", 1, 0},
         {"sun_shadows", "sun_shadows", 1, 0},

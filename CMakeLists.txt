@@ -412,8 +412,8 @@ if(SH_LINUX_DEPS_PREFIX)
     )
 endif()
 
-# The license texts of tools/macos-deps/build.sh (libjpeg-turbo and opus are linked statically; FFmpeg and ncnn copy
-# their own), and MoltenVK beside the exe, where renderer = vulkan opens it (rhi::loadVulkanLibrary).
+# The license texts of tools/macos-deps/build.sh (libjpeg-turbo and opus are linked statically; FFmpeg copies
+# its own), and MoltenVK beside the exe, where renderer = vulkan opens it (rhi::loadVulkanLibrary).
 if(SH_MACOS_DEPS_PREFIX)
     file(GLOB _sh_macos_deps_licenses "${SH_MACOS_DEPS_PREFIX}/share/sh-licenses/*libjpeg*"
          "${SH_MACOS_DEPS_PREFIX}/share/sh-licenses/*opus*" "${SH_MACOS_DEPS_PREFIX}/share/sh-licenses/*MoltenVK*")
@@ -810,14 +810,6 @@ endif()
 # =============================================================================
 # Each module declares its own sh_<name> target in its CMakeLists.txt; the root
 # only connects the ones that exist.
-# The texture upscaler (tools/sh-upscale) finds ncnn in the dependency prefix of the platform (tools/ncnn/build.sh).
-if(WIN32 AND SH_WIN_DEPS_PREFIX)
-    set(_sh_ncnn_default "${SH_WIN_DEPS_PREFIX}")
-else()
-    string(TOLOWER "${CMAKE_SYSTEM_NAME}-${CMAKE_SYSTEM_PROCESSOR}" _sh_ncnn_host)
-    set(_sh_ncnn_default "${PROJECT_SOURCE_DIR}/third_party/deps/${_sh_ncnn_host}")
-endif()
-set(SH_UPSCALE_NCNN_PREFIX "${_sh_ncnn_default}" CACHE PATH "Prefix holding ncnn for sh-upscale (tools/ncnn/build.sh)")
 # The multiplayer transport's dependencies (libdatachannel, Mbed TLS), when their sources are fetched.
 include(cmake/coop_net.cmake)
 foreach(_module IN ITEMS
@@ -832,7 +824,7 @@ foreach(_module IN ITEMS
         src/engine/assets src/engine/entities src/engine/player src/engine/camera src/engine/inventory
         src/engine/coop src/net src/engine/console src/engine/cutscene src/engine/save src/engine/flags src/engine/ids src/engine/text src/engine/screens src/engine/menu src/engine/loop src/engine/devtools src/engine/gameflow src/engine/effects src/engine/loader/queue
         src/media/fmv/codec
-        tools/sh-import tools/sh-audio-check tools/sh-upscale)
+        tools/sh-import tools/sh-audio-check)
     if(EXISTS "${PROJECT_SOURCE_DIR}/${_module}/CMakeLists.txt")
         add_subdirectory(${_module})
     endif()

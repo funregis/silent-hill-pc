@@ -7,7 +7,7 @@ namespace sh::config {
 
 namespace {
 
-constexpr std::array<std::string_view, 71> kRetired = {
+constexpr std::array<std::string_view, 72> kRetired = {
     // Render paths and switches that were removed; old configs may still name them.
     "aniso_level", "rhi_prims", "model_source", "scene_renderer", "per_pixel_lighting", "chara_per_pixel_light",
     // The old collision code and its comparison mode.
@@ -47,6 +47,8 @@ constexpr std::array<std::string_view, 71> kRetired = {
     "hero_light", "hero_light_flashlight",
     // The shaded water and its levels: the sewer water is the console's surface (gamedata/effects/water.json).
     "water_style", "water_quality",
+    // The AI texture upscaler (sh-upscale): the fork's own textures, made by mods, replace it.
+    "texture_upscale",
 };
 
 std::string_view trim(std::string_view s) {

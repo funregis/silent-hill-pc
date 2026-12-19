@@ -29,7 +29,6 @@
 #include "engine/app/game_view.h"
 #include "engine/app/gameflow/demo_host.h"
 #include "engine/app/gameflow/game_flow.h"
-#include "engine/app/texture_upscale_run.h"
 #include "engine/app/loader/game_files.h"
 #include "engine/app/loop/frame_loop.h"
 #include "engine/app/loop/scene_aim.h"
@@ -495,10 +494,10 @@ const FrameHook kFrameHooks[] = {
     {"dpad_movement_gate", hook_dpad_movement_gate},
     {"mouse_cursor", [] { sh::input::mouse_pointer().frame_update(); }},
     {"console_fmv", [] { sh::debug::play_queued_movie(); }},
-    // An empty slot of the frame rules (gamedata/config/main_frame.json): its console benchmark is gone, and the rules'
-    // recorded tests keep the order of the slots.
+    // Empty slots of the frame rules (gamedata/config/main_frame.json): the console benchmark and the AI texture
+    // upscaler are gone, and the rules' recorded tests keep the order of the slots.
     {"console_gpu_bench", [] {}},
-    {"texture_upscale", [] { sh::app::poll_texture_upscale(); }},
+    {"texture_upscale", [] {}},
 
     {"packet_arena_check", hook_packet_arena_check},
     // The light's depth pre-pass runs on exactly the frames that submitted the world.

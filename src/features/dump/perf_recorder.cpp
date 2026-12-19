@@ -4,7 +4,6 @@
 #include "features/dump/perf_recorder.h"
 
 #include "engine/app/pc_paths.h"
-#include "engine/app/texture_upscale_run.h"
 #include "engine/config/config_keys.h"
 #include "engine/config/pc_config.h"
 #include "engine/devtools/perf_monitor.h"
@@ -205,7 +204,6 @@ public:
         frames_.write(dt::perf_frames_header() + "\n");
         process_before_ = sh::platform::read_process_stats();
         process_frames_ = 0;
-        swaps_ = sh::app::texture_upscale_swaps();
         cells_.clear();
         count_cells();
         set_pass_timing(true);
@@ -325,9 +323,6 @@ private:
         f.pipelines_built = std::max(st.pipelinesBuilt, 0);
         f.pipeline_build_ms = std::max(st.pipelineBuildMs, 0.0);
         f.texture_upload_kb = st.textureUploadBytes > 0 ? static_cast<double>(st.textureUploadBytes) / 1024.0 : 0.0;
-        const unsigned long long swaps = sh::app::texture_upscale_swaps();
-        f.upscale_swaps = static_cast<double>(swaps - swaps_);
-        swaps_ = swaps;
         count_cells();
         f.cells_loaded = cells_loaded_;
 
@@ -437,7 +432,6 @@ private:
     dt::PerfRecordFrame frame_;
     sh::platform::ProcessStats process_before_;
     int process_frames_ = 0;
-    unsigned long long swaps_ = 0;
     std::vector<std::pair<std::int32_t, bool>> cells_;
     int cells_loaded_ = 0;
     int windows_since_flush_ = 0;

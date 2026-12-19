@@ -77,7 +77,6 @@ struct Settings {
     int legacyDitherFilter;  // dithering and texture_filter as one 8-way value: the options row cycles it
     int dithering;
     int textureFilter;
-    int textureUpscale;  // 0 off, 2, 4, 8, 16: AI upscaled imported textures (tools/sh-upscale)
     int scaling;
     int nativeResolution;
     int widescreenMode;

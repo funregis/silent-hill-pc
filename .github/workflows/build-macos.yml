@@ -83,7 +83,7 @@ jobs:
       # The game compiles SDL3 statically from third_party/SDL3.
       - name: Fetch dependency sources
         run: |
-          tools/win-deps/fetch.sh SDL3 libjpeg-turbo FFmpeg ncnn opus mbedtls libdatachannel
+          tools/win-deps/fetch.sh SDL3 libjpeg-turbo FFmpeg opus mbedtls libdatachannel
           ln -sfn deps/src/SDL3 third_party/SDL3
 
       # Rebuilt whenever the pinned list or the build scripts change.
@@ -92,11 +92,10 @@ jobs:
         uses: actions/cache@v4
         with:
           path: third_party/deps/darwin-${{ matrix.arch }}
-          key: ${{ github.event.repository.name }}-macos-deps-${{ matrix.arch }}-${{ env.MACOSX_DEPLOYMENT_TARGET }}-${{ hashFiles('tools/win-deps/fetch.sh', 'tools/macos-deps/build.sh', 'tools/ffmpeg/build.sh', 'tools/ncnn/build.sh', 'tools/opus/build.sh') }}
+          key: ${{ github.event.repository.name }}-macos-deps-${{ matrix.arch }}-${{ env.MACOSX_DEPLOYMENT_TARGET }}-${{ hashFiles('tools/win-deps/fetch.sh', 'tools/macos-deps/build.sh', 'tools/ffmpeg/build.sh', 'tools/opus/build.sh') }}
 
       # libjpeg-turbo (static), the project's own LGPL FFmpeg for mod mp4 movies
-      # (dylibs beside the exe), MoltenVK (the pinned Khronos release) and ncnn
-      # with the Real-ESRGAN model for sh-upscale.
+      # (dylibs beside the exe) and MoltenVK (the pinned Khronos release).
       - name: Build dependencies
         if: steps.deps.outputs.cache-hit != 'true'
         run: tools/macos-deps/build.sh
