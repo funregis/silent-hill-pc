@@ -185,6 +185,21 @@ void prefetch_map_files(std::string_view cell_area, std::string_view library_ste
     scene::prefetch_area_files(files);
 }
 
+void prefetch_object_models(std::span<const std::string> files) {
+    ensure_reader();
+    std::vector<scene::AreaPrefetch> list;
+    for (const std::string& relative : files) {
+        char path[1024];
+        if (!ShVfs_FindDataFile(relative.c_str(), path, sizeof(path))) continue;
+        scene::AreaPrefetch f;
+        f.path = relative;
+        f.full_path = path;
+        f.models = true;
+        list.push_back(std::move(f));
+    }
+    scene::prefetch_model_files(list);
+}
+
 bool draw_world(int shift) {
     ensure_reader();
     if (!source::global_library_ready()) return true;

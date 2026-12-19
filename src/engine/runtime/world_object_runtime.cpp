@@ -17,6 +17,7 @@
 #include "engine/world/solid_objects.h"
 #include "formats/common/json.h"
 #include "formats/convert/gamefiles/game_files.h"
+#include "render/world/world_scene.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -24,6 +25,8 @@
 #include <cstring>
 #include <fstream>
 #include <iterator>
+#include <set>
+#include <string>
 
 extern "C" const char* ShGameData_Path(void);
 
@@ -192,6 +195,23 @@ bool WorldObjectRuntime::load(std::string_view map) {
                 def.model, {{}, def.map_model_scale, area, def.map_model_cell, def.map_model, def.map_model_mirror});
         }
     }
+    // Their model files are read on workers now, as the draw names them (world_scene.cpp draw_item_model,
+    // draw_area_model): read the first frame an object comes into view, a mod's furnished house stood the game
+    // still for a tenth of a second and more on the way out of the house next door.
+    std::set<std::string> model_files;
+    for (const WorldObjectDef& def : table_->objects) {
+        if (!def.item_model.empty()) {
+            std::string path = def.item_model;
+            if (const std::size_t dot = path.rfind('.'); dot != std::string::npos) path.resize(dot);
+            model_files.insert("convert/models/" + path + ".glb");
+        }
+        if (!def.map_model.empty()) {
+            if (const std::string area = map_area(def.map_model_map); !area.empty())
+                model_files.insert("maps/areas/" + area + ".glb");
+        }
+    }
+    const std::vector<std::string> prefetch(model_files.begin(), model_files.end());
+    sh::world_scene::prefetch_object_models(prefetch);
     // The draw records start as the states say.
     gs::world_object_records_reset(table_->objects.size());
     applied_.assign(table_->objects.size(), std::array<char, 9>{});

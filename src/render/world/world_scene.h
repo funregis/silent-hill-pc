@@ -8,6 +8,8 @@
 
 #include <cstdint>
 #include <memory>
+#include <span>
+#include <string>
 #include <string_view>
 
 namespace sh::scene {
@@ -30,6 +32,9 @@ bool draw_world(int shift);
 // ("THR_GLB"; empty: none): their area files are read and parsed on workers while the map loads (scene.h
 // prefetch_area_files), so the first frame that draws them does not.
 void prefetch_map_files(std::string_view cell_area, std::string_view library_stem);
+// The model files of the map's added world objects ("convert/models/X/Y.glb", "maps/areas/HU.glb"), read and parsed
+// on workers (scene.h prefetch_model_files); a file that is not there is left to the draw's own report.
+void prefetch_object_models(std::span<const std::string> files);
 
 // A world object whose model the game found in its model library `library` (1 the item library BG_ITEM, 2 the map's
 // global library, 3 + n the cell in resident slot n), drawn from the same model of the area file. False when not drawn.

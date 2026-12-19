@@ -281,6 +281,16 @@ void prefetch_area_files(std::span<const AreaPrefetch> files) {
     }
 }
 
+void prefetch_model_files(std::span<const AreaPrefetch> files) {
+    Store& s = store();
+    for (const AreaPrefetch& f : files) {
+        if (!f.models || s.models.count(f.path) || s.early_models.count(f.path)) continue;
+        const std::string path = f.path;
+        s.early_models[f.path] = BackgroundTask<Result<std::vector<LibraryModel>>>::read(
+            f.full_path, [path](std::span<const std::uint8_t> bytes) { return read_glb_models(bytes, path); });
+    }
+}
+
 namespace {
 
 // The texture `key` decoded ahead (prefetch_cell_textures) enters the store as the decode of its first use would

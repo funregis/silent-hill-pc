@@ -407,6 +407,10 @@ struct AreaPrefetch {
 // Starts the reads of `files` that are not loaded or under way; early reads of other files that nothing took are
 // dropped. find_cell and find_model take a read when they first need its file (waiting for it if it is not done).
 void prefetch_area_files(std::span<const AreaPrefetch> files);
+// Starts the reads of the model files among `files` (`models` set) that are not loaded or under way, keeping every
+// other early read: the files of the map's added world objects (a mod's furnished rooms), which find_model would
+// otherwise read on the game's thread the first frame one comes into view.
+void prefetch_model_files(std::span<const AreaPrefetch> files);
 // A map texture by gamedata path ("convert/textures/BG/X.p09.png") with its TIM palette for the STP bit; decoded on
 // first use. Null when it cannot be read (logged once).
 std::shared_ptr<const SceneTexture> find_texture(const std::string& path, int palette);
