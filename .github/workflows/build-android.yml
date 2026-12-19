@@ -65,7 +65,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: third_party/deps/android-${{ matrix.abi }}
-          key: android-deps-${{ matrix.abi }}-${{ env.NDK_VERSION }}-${{ hashFiles('tools/win-deps/fetch.sh', 'tools/android-deps/build.sh', 'tools/opus/build.sh') }}
+          key: ${{ github.event.repository.name }}-android-deps-${{ matrix.abi }}-${{ env.NDK_VERSION }}-${{ hashFiles('tools/win-deps/fetch.sh', 'tools/android-deps/build.sh', 'tools/opus/build.sh') }}
 
       - name: Build
         run: SH_ANDROID_STEP=libs JOBS="$(nproc)" tools/android/build.sh ${{ matrix.abi }}

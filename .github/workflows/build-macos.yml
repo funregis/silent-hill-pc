@@ -92,7 +92,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: third_party/deps/darwin-${{ matrix.arch }}
-          key: macos-deps-${{ matrix.arch }}-${{ env.MACOSX_DEPLOYMENT_TARGET }}-${{ hashFiles('tools/win-deps/fetch.sh', 'tools/macos-deps/build.sh', 'tools/ffmpeg/build.sh', 'tools/ncnn/build.sh', 'tools/opus/build.sh') }}
+          key: ${{ github.event.repository.name }}-macos-deps-${{ matrix.arch }}-${{ env.MACOSX_DEPLOYMENT_TARGET }}-${{ hashFiles('tools/win-deps/fetch.sh', 'tools/macos-deps/build.sh', 'tools/ffmpeg/build.sh', 'tools/ncnn/build.sh', 'tools/opus/build.sh') }}
 
       # libjpeg-turbo (static), the project's own LGPL FFmpeg for mod mp4 movies
       # (dylibs beside the exe), MoltenVK (the pinned Khronos release) and ncnn
