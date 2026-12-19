@@ -61,10 +61,10 @@ REQUIRED = {
     "common": ["config.default.cfg", "gamecontrollerdb.txt", "LICENSE.txt", "COPYRIGHT.md", "README.md", "gamedata/game.json",
                "assets/icon/app_128.png", "fonts/JetBrainsMonoNL-Regular.ttf", "upscale-models/realesrgan-x4plus.param",
                "upscale-models/realesrgan-x4plus.bin", "licenses/LICENSE-ncnn.txt", "licenses/LICENSE-Real-ESRGAN.txt"],
-    "windows": ["SilentHillPC.exe", "sh-import.exe", "sh-upscale.exe", "software_gl/opengl32.dll",
+    "windows": ["SilentHillPC-ue.exe", "sh-import.exe", "sh-upscale.exe", "software_gl/opengl32.dll",
                 "licenses/LICENSE-Mesa-MIT.txt"],
-    "linux": ["SilentHillPC", "sh-import", "sh-upscale", "install-desktop.sh", "silent-hill-pc.desktop.in"],
-    "macos": ["SilentHillPC", "sh-import", "sh-upscale", "libMoltenVK.dylib", "licenses/LICENSE-MoltenVK.txt"],
+    "linux": ["SilentHillPC-ue", "sh-import", "sh-upscale", "install-desktop.sh", "silent-hill-pc.desktop.in"],
+    "macos": ["SilentHillPC-ue", "sh-import", "sh-upscale", "libMoltenVK.dylib", "licenses/LICENSE-MoltenVK.txt"],
 }
 PLATFORMS = ("linux", "windows", "macos")
 
@@ -234,7 +234,7 @@ def unpack(archive, into):
 
 def run_smoke(root, platform):
     """Start the game from the package: --version and --help print the engine version and exit 0."""
-    exe = os.path.join(root, "SilentHillPC.exe" if platform == "windows" else "SilentHillPC")
+    exe = os.path.join(root, "SilentHillPC-ue.exe" if platform == "windows" else "SilentHillPC-ue")
     command = [exe]
     env = dict(os.environ)
     if platform == "windows":

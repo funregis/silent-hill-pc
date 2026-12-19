@@ -8,7 +8,7 @@ On Windows and Linux:
 
 1. Unpack the package anywhere you can write to.
 2. Put your disc image (`.cue` and `.bin`, or a `.zip` of them) beside the executable or into a `data/` folder beside it, or pass its path with `--image`.
-3. Start `SilentHillPC.exe` (Windows) or `./SilentHillPC` (Linux).
+3. Start `SilentHillPC-ue.exe` (Windows) or `./SilentHillPC-ue` (Linux).
 
 On macOS:
 
@@ -28,7 +28,7 @@ Unpack the new release over the old folder. Your settings (`config.cfg`; the pac
 
 ### Command line
 
-`SilentHillPC --help` lists all options. The useful ones:
+`SilentHillPC-ue --help` lists all options. The useful ones:
 
 | Option | Meaning |
 | --- | --- |
@@ -45,11 +45,11 @@ Unpack the new release over the old folder. Your settings (`config.cfg`; the pac
 Nothing is installed by itself. If you want the game in your applications menu, run **one** of
 
 ```sh
-./SilentHillPC --install-desktop
+./SilentHillPC-ue --install-desktop
 ./install-desktop.sh
 ```
 
-Either writes `~/.local/share/applications/silent-hill-pc.desktop` (with the absolute path of the executable, so run it again after moving the folder) and the icon sizes into `~/.local/share/icons/hicolor/`. Remove them with `./SilentHillPC --uninstall-desktop` or `./install-desktop.sh --uninstall`. Nothing outside your home directory is touched.
+Either writes `~/.local/share/applications/silent-hill-pc.desktop` (with the absolute path of the executable, so run it again after moving the folder) and the icon sizes into `~/.local/share/icons/hicolor/`. Remove them with `./SilentHillPC-ue --uninstall-desktop` or `./install-desktop.sh --uninstall`. Nothing outside your home directory is touched.
 
 ## Controls
 

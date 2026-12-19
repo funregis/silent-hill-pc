@@ -7,7 +7,7 @@ It also edits meshes of the mod: new shapes, points, edges and faces, pictures a
 ## Starting
 
 ```
-./SilentHillPC --mapeditor --map map2_s00 --mod my_mod
+./SilentHillPC-ue --mapeditor --map map2_s00 --mod my_mod
 ```
 
 - `--mapeditor` starts the game straight in the editor (the title screen and the story are passed by). It needs no setting: the modding tools are on for this run.

@@ -1,7 +1,7 @@
 #include "sh_version.h"
 
 /* Windows executable icon (assets/icon/app.ico). The lowest-numbered ICON resource is what Explorer,
- * the taskbar, and the window title bar use for SilentHillPC.exe. */
+ * the taskbar, and the window title bar use for SilentHillPC-ue.exe. */
 1 ICON "app.ico"
 
 /* Win32 version info. SH_VER_* come from the generated sh_version.h: the engine

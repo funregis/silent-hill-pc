@@ -46,8 +46,8 @@ esac
 
 ARCH=x86_64
 if [[ "$PLATFORM" == macos ]]; then
-    [[ -f "$BUILD/SilentHillPC" ]] || { echo "package: missing $BUILD/SilentHillPC" >&2; exit 1; }
-    ARCH="$(lipo -archs "$BUILD/SilentHillPC")"
+    [[ -f "$BUILD/SilentHillPC-ue" ]] || { echo "package: missing $BUILD/SilentHillPC-ue" >&2; exit 1; }
+    ARCH="$(lipo -archs "$BUILD/SilentHillPC-ue")"
     [[ "$ARCH" == *" "* ]] && ARCH=universal
 fi
 NAME="SilentHillPC-$VERSION-$PLATFORM-$ARCH"
@@ -56,7 +56,7 @@ OUT="$(cd "$OUT" && pwd)"
 STAGE="$OUT/$NAME"
 
 need() { [[ -e "$1" ]] || { echo "package: missing $1" >&2; exit 1; }; }
-need "$BUILD/SilentHillPC$EXE"
+need "$BUILD/SilentHillPC-ue$EXE"
 need "$BUILD/tools/sh-import/sh-import$EXE"
 need "$BUILD/assets"
 
@@ -75,7 +75,7 @@ build_cxx() {
 rm -rf "$STAGE"
 mkdir -p "$STAGE/licenses"
 
-cp "$BUILD/SilentHillPC$EXE" "$STAGE/"
+cp "$BUILD/SilentHillPC-ue$EXE" "$STAGE/"
 cp "$BUILD/tools/sh-import/sh-import$EXE" "$STAGE/"
 # The AI texture upscaler and its model (tools/ncnn/build.sh, run by the dependency builds); its licenses come with
 # the build's licenses/ below.
@@ -121,7 +121,7 @@ if [[ "$PLATFORM" == windows ]]; then
     CXX="$(build_cxx)"
     SEARCH+=("$DEPS/bin")
 elif [[ "$PLATFORM" == macos ]]; then
-    macos_strip "$STAGE/SilentHillPC" "$STAGE/sh-import" "$STAGE/sh-upscale"
+    macos_strip "$STAGE/SilentHillPC-ue" "$STAGE/sh-import" "$STAGE/sh-upscale"
     # The project's FFmpeg (mod mp4 movies), opened from the exe's directory by the game; nothing imports it.
     libs=("$BUILD"/lib*.dylib)
     (( ${#libs[@]} )) && cp "${libs[@]}" "$STAGE/"
@@ -130,7 +130,7 @@ elif [[ "$PLATFORM" == macos ]]; then
         (( ${#ff[@]} )) || { echo "package: the build has no FFmpeg dylibs (tools/macos-deps/build.sh)" >&2; exit 1; }
     fi
 else
-    strip --strip-unneeded "$STAGE/SilentHillPC" "$STAGE/sh-import"
+    strip --strip-unneeded "$STAGE/SilentHillPC-ue" "$STAGE/sh-import"
     # The project's FFmpeg (mod mp4 movies), opened from the exe's directory, and its OpenAL Soft when the build
     # used tools/linux-deps/build.sh.
     libs=("$BUILD"/lib*.so.*)

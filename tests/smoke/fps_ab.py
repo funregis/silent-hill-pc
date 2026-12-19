@@ -26,7 +26,7 @@ import subprocess
 import sys
 
 SWINGS = 20
-SKIP = {'SilentHillPC', 'config.cfg', 'logs', 'gamedata', 'CMakeFiles', 'src', 'tests', 'tools', 'build.ninja',
+SKIP = {'SilentHillPC-ue', 'config.cfg', 'logs', 'gamedata', 'CMakeFiles', 'src', 'tests', 'tools', 'build.ninja',
         'CMakeCache.txt'}
 
 
@@ -63,7 +63,7 @@ def start(args, cap):
     for name in os.listdir(args.build):
         if name not in SKIP:
             os.symlink(os.path.join(args.build, name), os.path.join(run, name))
-    shutil.copy(os.path.join(args.build, 'SilentHillPC'), run)
+    shutil.copy(os.path.join(args.build, 'SilentHillPC-ue'), run)
     os.symlink(args.gamedata, os.path.join(run, 'gamedata'))
     root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     pinned = {'width': '800', 'height': '600', 'fullscreen': '0', 'vsync': '0', 'fps_cap': str(cap),
@@ -82,7 +82,7 @@ def start(args, cap):
     env = dict(os.environ, SDL_VIDEODRIVER='offscreen', ALSOFT_DRIVERS='null', SDL_AUDIODRIVER='dummy',
                SH_DIALOGS_TO_CONSOLE='1')
     log = open(os.path.join(run, 'out.log'), 'w')
-    return subprocess.Popen(['timeout', '-k', '5', '120', './SilentHillPC', '--console-script',
+    return subprocess.Popen(['timeout', '-k', '5', '120', './SilentHillPC-ue', '--console-script',
                              os.path.join(run, 'console.txt')], cwd=run, env=env, stdout=log, stderr=log)
 
 

@@ -150,6 +150,14 @@ Result<TitleMenuData> TitleMenuData::parse(std::string_view json_text) {
         return R::fail("title_menu.json: " + (error.empty() ? std::string("\"sounds\" must be an object") : error));
     }
 
+    if (const json::Value* e = root.find("edition"); e != nullptr) {
+        if (!e->is_object() || !text(*e, "label", out.edition.label, error) ||
+            !number(*e, "y", -512, 512, out.edition.y, error)) {
+            return R::fail("title_menu.json: " +
+                           (error.empty() ? std::string("\"edition\" must be an object") : error));
+        }
+    }
+
     if (!number(root, "idle_frames", 1, 1 << 30, out.idle_frames, error) ||
         !number(root, "intro_every", 1, 1000, out.intro_every, error) ||
         !text(root, "idle_state", out.idle_state, error)) {
@@ -820,6 +828,10 @@ void TitleMenu::draw(TitleHost& host) {
         return;
     }
     host.draw_background();
+    // A Lua menu over the title may draw a background of its own, which hides the picture and so its logo.
+    if (!host.menu_open()) {
+        draw_edition(host);
+    }
     if (state_ == State::Start || state_ == State::Main || state_ == State::LoadGame) {
         if (notice_open_) {
             draw_notice(host);
@@ -854,6 +866,17 @@ void TitleMenu::draw_rows(TitleHost& host) const {
         }
         host.text("\n");
     }
+}
+
+void TitleMenu::draw_edition(TitleHost& host) const {
+    const char* label = data_.edition.label.c_str();
+    if (*label == '\0') {
+        return;
+    }
+    host.text_position(data_.layout.column_x - (host.text_width(label) >> 1), data_.edition.y);
+    host.text_white();
+    host.text(label);
+    host.text("\n");
 }
 
 void TitleMenu::draw_confirm(TitleHost& host) const {

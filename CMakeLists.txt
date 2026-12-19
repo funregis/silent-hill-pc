@@ -350,6 +350,9 @@ else()
         ${SH_EXE_SOURCES}
         ${SH_APP_RESOURCES}
     )
+    # This fork's build (the Ultimate Edition) ships as SilentHillPC-ue, so it sits beside an upstream build without
+    # either replacing the other; the target keeps its name for the scripts that build it.
+    set_target_properties(SilentHillPC PROPERTIES OUTPUT_NAME SilentHillPC-ue)
 endif()
 
 # The executable exports nothing: data names its records by readable names the engine binds at start
@@ -378,7 +381,7 @@ add_custom_command(TARGET SilentHillPC POST_BUILD
 
 # The application icon (assets/icon/, the one place of everything about it): the sizes go to <exe>/assets/icon/
 # for the window icon and the desktop entry. On Linux the menu entry's template and its install script go beside
-# the exe (assets/linux/; SilentHillPC --install-desktop does the same from the compiled-in template).
+# the exe (assets/linux/; SilentHillPC-ue --install-desktop does the same from the compiled-in template).
 file(GLOB SH_APP_ICON_FILES CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/assets/icon/app_*.png")
 add_custom_command(TARGET SilentHillPC POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E make_directory $<TARGET_FILE_DIR:SilentHillPC>/assets/icon

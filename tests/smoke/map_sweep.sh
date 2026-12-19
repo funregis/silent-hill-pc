@@ -87,7 +87,7 @@ image=$(realpath -e -- "$2" 2>/dev/null) && [ -f "$image" ] || fail "no disc ima
 out=$(realpath -m -- "$3") || fail "bad output directory: $3"
 shift 3
 maps=${*:-$ALL_MAPS}
-game="$build/SilentHillPC"
+game="$build/SilentHillPC-ue"
 [ -x "$game" ] || fail "no executable: $game"
 [ -f "$build/config.cfg" ] || fail "no config.cfg in $build"
 if [ -n "$gamedata" ]; then
@@ -132,10 +132,10 @@ prepare_run() {
     local map=$1 run=$2 entry
     rm -rf -- "$run"
     mkdir -p -- "$run" || return 1
-    ln -- "$game" "$run/SilentHillPC" 2>/dev/null || cp -- "$game" "$run/SilentHillPC" || return 1
+    ln -- "$game" "$run/SilentHillPC-ue" 2>/dev/null || cp -- "$game" "$run/SilentHillPC-ue" || return 1
     for entry in "$build"/*; do
         case ${entry##*/} in
-            SilentHillPC | config.cfg | CMakeFiles | src | tests | tools | *.a | *.ninja | *.cmake \
+            SilentHillPC-ue | config.cfg | CMakeFiles | src | tests | tools | *.a | *.ninja | *.cmake \
                 | CMakeCache.txt | CTestTestfile.cmake | *.h | SilentHill*.log | logs | gamedata*) ;;
             *) ln -s -- "$entry" "$run/${entry##*/}" || return 1 ;;
         esac
@@ -201,10 +201,10 @@ launch() {
             -ex 'set pagination off' -ex 'handle SIGPIPE nostop noprint' \
             -ex 'handle SIG32 SIG33 SIG34 SIG35 nostop noprint' \
             -ex run -ex 'bt 40' -ex 'info registers rip' -ex 'x/6i $pc' \
-            --args "$run/SilentHillPC" --console-script "$dir/cmds.txt") >"$dir/gdb.txt" 2>&1 &
+            --args "$run/SilentHillPC-ue" --console-script "$dir/cmds.txt") >"$dir/gdb.txt" 2>&1 &
     else
         (cd -- "$run" && exec env "${venv[@]}" \
-            timeout -k 5 "$secs" "$run/SilentHillPC" --console-script "$dir/cmds.txt") >"$dir/stdout.txt" 2>&1 &
+            timeout -k 5 "$secs" "$run/SilentHillPC-ue" --console-script "$dir/cmds.txt") >"$dir/stdout.txt" 2>&1 &
     fi
     game_pid=$!
     wait "$game_pid"

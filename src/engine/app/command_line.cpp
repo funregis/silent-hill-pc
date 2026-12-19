@@ -96,7 +96,7 @@ CommandLine parse_command_line(int argc, const char* const* argv) {
 }
 
 const char* usage_text() {
-    return "usage: SilentHillPC [option...]\n"
+    return "usage: SilentHillPC-ue [option...]\n"
            "\n"
            "Game data\n"
            "  --data-dir <dir>         imported game data to use instead of gamedata/ beside the program\n"

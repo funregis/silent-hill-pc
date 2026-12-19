@@ -48,7 +48,7 @@ This mod changes one label of the pause menu. It needs no Lua and does not chang
    }
    ```
 
-   `id` is the mod's name for the engine and its namespace; `version` is the mod's own version. Write into `min_engine_version` the engine version you made the mod on (`SilentHillPC --version` prints it).
+   `id` is the mod's name for the engine and its namespace; `version` is the mod's own version. Write into `min_engine_version` the engine version you made the mod on (`SilentHillPC-ue --version` prints it).
 
 2. Add `mods/my_first_mod/text/en/my_first_mod.json`:
 

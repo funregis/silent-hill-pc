@@ -52,6 +52,12 @@ struct TitleConfirm {
     TitleEntryKind row_entry = TitleEntryKind::Options;
 };
 
+// A line drawn under the title picture's logo (this build's edition); no label, no line.
+struct TitleEdition {
+    std::string label;  // menu text key or text (spaces written as _, like the other labels)
+    int y = 58;         // glyph top, in the menu rows' units
+};
+
 struct TitleSounds {
     std::string move, cancel, start_game, open_confirm;
 };
@@ -61,6 +67,7 @@ struct TitleMenuData {
     TitleLayout layout;
     TitleConfirm confirm;
     TitleSounds sounds;
+    TitleEdition edition;
     int idle_frames = 1740;              // idle time on the title before the intro movie / demo starts
     int intro_every = 3;                 // every n-th idle timeout plays the intro movie, the others a demo
     std::string idle_state;              // game state of the intro movie
@@ -247,6 +254,7 @@ private:
     void idle_timer(TitleHost& host, bool demo);
     void draw(TitleHost& host);
     void draw_rows(TitleHost& host) const;
+    void draw_edition(TitleHost& host) const;
     void draw_confirm(TitleHost& host) const;
     void draw_difficulty(TitleHost& host) const;
     void draw_stories(TitleHost& host) const;

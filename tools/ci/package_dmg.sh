@@ -3,7 +3,7 @@
 # from the checked tar.gz package of tools/ci/package.sh (so check_package.py has seen every file), never from a
 # build folder.
 #
-#   Contents/MacOS/      SilentHillPC, sh-import, sh-upscale, the FFmpeg dylibs, libMoltenVK.dylib
+#   Contents/MacOS/      SilentHillPC-ue, sh-import, sh-upscale, the FFmpeg dylibs, libMoltenVK.dylib
 #   Contents/Resources/  everything else of the package (assets/, gamedata/, fonts/, licenses/, config.default.cfg, ...)
 #
 # A bundle cannot be written to: started from it, the game keeps its root in ~/Library/Application Support/
@@ -39,7 +39,7 @@ trap 'rm -rf "$WORK"' EXIT
 
 tar -xzf "$ARCHIVE" -C "$WORK"
 PKG="$WORK/$NAME"
-[[ -x "$PKG/SilentHillPC" ]] || { echo "package_dmg: $ARCHIVE holds no $NAME/SilentHillPC" >&2; exit 1; }
+[[ -x "$PKG/SilentHillPC-ue" ]] || { echo "package_dmg: $ARCHIVE holds no $NAME/SilentHillPC-ue" >&2; exit 1; }
 
 STAGE="$WORK/stage"
 APP="$STAGE/$APP_NAME.app"
@@ -47,7 +47,7 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 
 # Code into MacOS/, the rest into Resources/.
 shopt -s nullglob
-for f in "$PKG/SilentHillPC" "$PKG/sh-import" "$PKG/sh-upscale" "$PKG"/*.dylib; do
+for f in "$PKG/SilentHillPC-ue" "$PKG/sh-import" "$PKG/sh-upscale" "$PKG"/*.dylib; do
     mv "$f" "$APP/Contents/MacOS/"
 done
 shopt -u nullglob
@@ -71,7 +71,7 @@ cat >"$APP/Contents/Info.plist" <<EOF
 <dict>
     <key>CFBundleDevelopmentRegion</key><string>en</string>
     <key>CFBundleDisplayName</key><string>$APP_NAME</string>
-    <key>CFBundleExecutable</key><string>SilentHillPC</string>
+    <key>CFBundleExecutable</key><string>SilentHillPC-ue</string>
     <key>CFBundleIconFile</key><string>AppIcon</string>
     <key>CFBundleIdentifier</key><string>$BUNDLE_ID</string>
     <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>

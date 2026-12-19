@@ -3,7 +3,7 @@
 # the user's own data directory ($XDG_DATA_HOME, by default ~/.local/share):
 #   applications/silent-hill-pc.desktop                    with the absolute path of the game beside this script
 #   icons/hicolor/<N>x<N>/apps/silent-hill-pc.png          N = 16 24 32 48 64 128 256
-# "SilentHillPC --install-desktop" / "--uninstall-desktop" do the same without this script.
+# "SilentHillPC-ue --install-desktop" / "--uninstall-desktop" do the same without this script.
 #
 # Usage: ./install-desktop.sh [--uninstall]
 set -eu
@@ -26,9 +26,9 @@ if [ -n "${1:-}" ]; then
     exit 2
 fi
 
-EXE="$HERE/SilentHillPC"
+EXE="$HERE/SilentHillPC-ue"
 TEMPLATE="$HERE/silent-hill-pc.desktop.in"
-[ -x "$EXE" ] || { echo "install-desktop: no SilentHillPC beside this script" >&2; exit 1; }
+[ -x "$EXE" ] || { echo "install-desktop: no SilentHillPC-ue beside this script" >&2; exit 1; }
 [ -f "$TEMPLATE" ] || { echo "install-desktop: no silent-hill-pc.desktop.in beside this script" >&2; exit 1; }
 
 # A path as a .desktop string value: "\" is written "\\". Exec is a quoted argument on top of that: inside the

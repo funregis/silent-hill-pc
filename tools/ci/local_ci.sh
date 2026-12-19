@@ -162,10 +162,10 @@ step Desktop entry
 (
 export HOME="$RUNNER_TEMP/desktop-home" XDG_DATA_HOME=
 mkdir -p "$HOME"
-build/SilentHillPC --install-desktop
+build/SilentHillPC-ue --install-desktop
 desktop-file-validate "$HOME/.local/share/applications/silent-hill-pc.desktop"
 test -f "$HOME/.local/share/icons/hicolor/48x48/apps/silent-hill-pc.png"
-build/SilentHillPC --uninstall-desktop
+build/SilentHillPC-ue --uninstall-desktop
 test ! -e "$HOME/.local/share/applications/silent-hill-pc.desktop"
 )
 step Version

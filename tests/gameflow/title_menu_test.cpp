@@ -180,6 +180,27 @@ SH_TEST(title_menu_first_frame_opens_and_shows_fixed_entries) {
     SH_CHECK(has(h.log, "text [") && has(h.log, "text START"));
 }
 
+SH_TEST(title_menu_edition_line_under_the_logo) {
+    const gf::TitleMenuData d = data();
+    SH_CHECK(d.edition.label == "ULTIMATE_EDITION" && d.edition.y == 58);
+    SH_CHECK(!gf::TitleMenuData::parse(
+        "{\"entries\": [{\"kind\": \"exit\", \"label\": \"EXIT\"}], \"edition\": 3, "
+        "\"exit_confirm\": {\"question\": \"Q\", \"answers\": [\"Y\", \"N\"]}, \"sounds\": {}}"));
+
+    gf::TitleMenu t = menu();
+    Host h;
+    h.step = 0;
+    t.frame(h);
+    // Centred on the column: 16 letters at the test host's 10 units each.
+    SH_CHECK(has(h.log, "pos " + std::to_string(158 - 80) + " 58") && has(h.log, "text ULTIMATE_EDITION"));
+
+    // A Lua menu over the title (it may hide the picture) hides the line too.
+    h.menu_is_open = true;
+    h.log.clear();
+    t.frame(h);
+    SH_CHECK(!has(h.log, "text ULTIMATE_EDITION"));
+}
+
 SH_TEST(title_menu_save_shows_load_and_moves_to_continue) {
     gf::TitleMenu t = menu();
     Host h;

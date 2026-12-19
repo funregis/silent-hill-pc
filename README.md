@@ -53,7 +53,7 @@ Status: in development. All 43 maps load and play; recorded routes are replayed 
 
 1. Get the latest build from the [Releases page](https://github.com/keklick1337/silent-hill-pc/releases): Windows `.zip`, Linux `.tar.gz`, macOS `.dmg` (`arm64` for Apple silicon, `x86_64` for Intel), Android `.apk` (`universal` fits any device).
 2. Unpack it anywhere you can write to, and put your disc image beside the executable (or in a `data/` folder next to it).
-3. Start `SilentHillPC`. The first start asks for language and graphics, then imports the disc once (from half a minute to a few minutes).
+3. Start `SilentHillPC-ue`. The first start asks for language and graphics, then imports the disc once (from half a minute to a few minutes).
 
 **Updating:** unpack the new release over the old folder. Settings, saves, mods and the imported data stay.
 
@@ -94,7 +94,7 @@ On Linux:
 ```sh
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build
-cd build && ./SilentHillPC --image "/path/to/Silent Hill (v1.1).cue"
+cd build && ./SilentHillPC-ue --image "/path/to/Silent Hill (v1.1).cue"
 ```
 
 Dependencies, Windows, macOS and Android builds: [docs/BUILDING.md](docs/BUILDING.md). Running the checks: [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md). Code, testing, translations and mods are welcome: start with **[CONTRIBUTING.md](CONTRIBUTING.md)**. [docs/README.md](docs/README.md) lists every document.

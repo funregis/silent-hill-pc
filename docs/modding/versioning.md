@@ -4,7 +4,7 @@
 
 The engine has one version, `MAJOR.MINOR.PATCH`, kept in the [`VERSION`](../../VERSION) file at the root of the repository. A build adds metadata to it — the build number and the commit, `1.0.0+2890.1a2b3c4d5` — which only names the build and takes no part in comparisons.
 
-Where the version is shown: the first line of the log, `SilentHillPC --version`, the console command `version`, the bottom of *Options > Mods*, and `sh.engine` in Lua.
+Where the version is shown: the first line of the log, `SilentHillPC-ue --version`, the console command `version`, the bottom of *Options > Mods*, and `sh.engine` in Lua.
 
 ## When which number grows
 

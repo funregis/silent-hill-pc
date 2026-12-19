@@ -34,7 +34,7 @@ cmake --build build
 
 ```sh
 cd build
-./SilentHillPC --image "/path/to/Silent Hill (v1.1).cue"
+./SilentHillPC-ue --image "/path/to/Silent Hill (v1.1).cue"
 ```
 
 The first start imports the image into `build/gamedata/` and then starts the game; later starts need no image. A disc image in `build/` or `build/data/` is found without `--image`.
@@ -95,7 +95,7 @@ python3 -I tools/scripts/lua_api_docs.py markdown --check
 python3 -I tools/scripts/check_docs.py              # links, paths and examples of the documentation
 
 # 4. import once (writes $B/gamedata)
-(cd $B && ./SilentHillPC --image "/path/to/Silent Hill (v1.1).cue" --quit-after-import)
+(cd $B && ./SilentHillPC-ue --image "/path/to/Silent Hill (v1.1).cue" --quit-after-import)
 python3 -I tools/scripts/check_anim_clips.py $B/gamedata/tables/anim
 
 # 5. replay: every route runs twice, both runs are identical and equal the stored reference

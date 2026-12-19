@@ -8,7 +8,7 @@ The game carries its own modding tools: an editor that stops the game and lets y
 
 *Options > Interface > Modding Tools (F2)*, or `modding_tools = 1` in `config.cfg`. Then **F2** during free gameplay (or the console command `editor`) opens the editor. It opens only while the player controls Harry: not in a cutscene, a message, a menu or the pause.
 
-The game can also start straight in the editor, to build what a mod adds to a map: `./SilentHillPC --mapeditor --map <map> --mod <mod>` ([map-editor.md](map-editor.md)).
+The game can also start straight in the editor, to build what a mod adds to a map: `./SilentHillPC-ue --mapeditor --map <map> --mod <mod>` ([map-editor.md](map-editor.md)).
 
 While the editor is open the game stands still: no AI, no events, no timers. Leaving it (F2, `editor off`) restores everything the editor borrowed — fog, draw distance, brightness, the camera — and the game continues unchanged. Only explicit actions change the game: "Place player here", "Teleport player", "Warp", and the edits of the placement editor, which last until the map is loaded again.
 

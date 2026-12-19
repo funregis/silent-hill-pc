@@ -24,7 +24,7 @@ sudo apt-get install g++-14 cmake ninja-build pkg-config python3 glslang-tools \
 ```sh
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build
-cd build && ./SilentHillPC --image "/path/to/Silent Hill (v1.1).cue"
+cd build && ./SilentHillPC-ue --image "/path/to/Silent Hill (v1.1).cue"
 ```
 
 The build copies the repository's `gamedata/` beside the executable; the first start imports the disc image into it.
@@ -108,7 +108,7 @@ tools/ci/package.sh build-win windows dev dist
 
 The GCC runtime is linked statically into every exe (the toolchain file passes `-static -static-libgcc -static-libstdc++`); SDL3, OpenAL Soft and FFmpeg stay DLLs beside the exe (OpenAL Soft and FFmpeg are LGPL, so the user can replace them). The exe does not import the FFmpeg DLLs: it loads them at a mod's first mp4 movie.
 
-Result in `build-win/`: `SilentHillPC.exe`, `SDL3.dll`, `OpenAL32.dll`, the FFmpeg DLLs, `software_gl/` (Mesa llvmpipe, used only when the system has no OpenGL 3.3 driver, [design/RENDER.md](RENDER.md) section 2.2c), `sh-upscale.exe` with `upscale-models/`, `assets/`, `licenses/`, `gamedata/`, `tests/sh_tests.exe`, `tools/sh-import/sh-import.exe`.
+Result in `build-win/`: `SilentHillPC-ue.exe`, `SDL3.dll`, `OpenAL32.dll`, the FFmpeg DLLs, `software_gl/` (Mesa llvmpipe, used only when the system has no OpenGL 3.3 driver, [design/RENDER.md](RENDER.md) section 2.2c), `sh-upscale.exe` with `upscale-models/`, `assets/`, `licenses/`, `gamedata/`, `tests/sh_tests.exe`, `tools/sh-import/sh-import.exe`.
 
 ### 2.3 Dependencies
 
@@ -135,7 +135,7 @@ wine reg add 'HKCU\Environment' /v SDL_AUDIO_DRIVER /d dummy /f
 wine reg add 'HKCU\Environment' /v ALSOFT_DRIVERS /d null /f
 wineserver -w
 (cd build-win/tests && wine sh_tests.exe)
-(cd build-win && wine SilentHillPC.exe --dialogs-to-console --image "Z:/path/to/Silent Hill (v1.1).cue")
+(cd build-win && wine SilentHillPC-ue.exe --dialogs-to-console --image "Z:/path/to/Silent Hill (v1.1).cue")
 ```
 
 `build-win/tools/sh-audio-check/sh-audio-check.exe` opens the sound output without the game. For the bundled llvmpipe under Wine set `software_gl = force` and `WINEDLLOVERRIDES=opengl32=n,b`.
@@ -164,7 +164,7 @@ macOS 13.3 or newer, on Apple silicon (arm64) or Intel. `renderer = gl` is Apple
 ```sh
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build
-cd build && ./SilentHillPC --image "/path/to/Silent Hill (v1.1).cue"
+cd build && ./SilentHillPC-ue --image "/path/to/Silent Hill (v1.1).cue"
 ```
 
 Such a build links Homebrew's libraries and runs on the machine that built it.
