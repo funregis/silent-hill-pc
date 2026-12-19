@@ -66,6 +66,7 @@
 #include "engine/platform/disc.h"
 #include "engine/platform/host_api.h"
 #include "engine/platform/window.h"
+#include "platform/process_stats.h"
 #include "engine/runtime/game_hooks.h"
 #include "engine/script/sh_script.h"
 #include "engine/timing/vblank.h"
@@ -558,6 +559,8 @@ void apply_settings_before_window() {
 
     // The window is confined from the moment it is created.
     sh::platform::set_mouse_confinement(sh::config::settings().confineCursor != 0);
+    if (sh::platform::set_process_priority(sh::config::settings().processPriority))
+        SH_LOG_INFO(RENDER, "process priority: %d", sh::config::settings().processPriority);
     sh::gpu::page_hooks().glyph_test = unfiltered_prim;
 
     // Decides whether the window itself may be multisampled: the native-size picture is scaled onto it.

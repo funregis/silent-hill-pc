@@ -210,6 +210,7 @@ inline constexpr Setting kSettings[] = {
     keys::at_least("height", &keys::C::windowHeight, 768, 240, "window height in pixels, from 240"),
     keys::whole_or("fullscreen", &keys::C::fullscreen, 0, 0, 2, 0, "0 windowed, 1 exclusive, 2 borderless"),
     keys::flag("confine_cursor", &keys::C::confineCursor, 1, "keep the pointer in a fullscreen window"),
+    keys::whole("process_priority", &keys::C::processPriority, 0, 0, 2, "0 as started, 1 above normal, 2 high"),
     keys::any_whole("vsync", &keys::C::vsync, 0, "0 off, 1 on, -1 adaptive"),
     keys::at_least("refresh_rate", &keys::C::refreshRate, 0, 0, "fullscreen refresh rate in Hz, 0 = the display's"),
     keys::any_whole("fps_cap", &keys::C::fpsCap, 60, "gameplay frame cap, 0 = none"),

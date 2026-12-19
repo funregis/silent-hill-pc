@@ -180,6 +180,30 @@ ProcessStats read_process_stats() {
     return out;
 }
 
+bool set_process_priority(int level) {
+#ifdef _WIN32
+    if (level <= 0) return false;
+    // The power throttling call is looked up: the toolchains' headers do not all declare it.
+    struct Throttling {
+        ULONG version, control_mask, state_mask;
+    };
+    constexpr int kProcessPowerThrottling = 4;     // PROCESS_INFORMATION_CLASS ProcessPowerThrottling
+    constexpr ULONG kExecutionSpeed = 0x1;         // PROCESS_POWER_THROTTLING_EXECUTION_SPEED
+    using SetInfo = BOOL(WINAPI*)(HANDLE, int, LPVOID, DWORD);
+    if (const HMODULE k = GetModuleHandleW(L"kernel32.dll")) {
+        if (const auto set = reinterpret_cast<SetInfo>(
+                reinterpret_cast<void*>(GetProcAddress(k, "SetProcessInformation")))) {
+            Throttling off{1, kExecutionSpeed, 0};
+            set(GetCurrentProcess(), kProcessPowerThrottling, &off, sizeof(off));
+        }
+    }
+    return SetPriorityClass(GetCurrentProcess(), level >= 2 ? HIGH_PRIORITY_CLASS : ABOVE_NORMAL_PRIORITY_CLASS) != 0;
+#else
+    (void)level;
+    return false;
+#endif
+}
+
 GpuUsage read_gpu_usage() {
 #ifdef __APPLE__
     return apple_gpu_usage();

@@ -61,6 +61,7 @@ struct Settings {
     int windowHeight;
     int fullscreen;
     int confineCursor;
+    int processPriority;  // platform/process_stats.h set_process_priority
     int culling;
     int drawDistancePct;
     int preloadChunks;

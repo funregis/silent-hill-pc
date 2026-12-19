@@ -27,4 +27,10 @@ struct GpuUsage {
 // nothing until the first call.
 GpuUsage read_gpu_usage();
 
+// process_priority: 0 leaves the process as the system started it; 1 above normal, 2 high. Above 0 the system is
+// also told not to slow the process down to save power (Windows EcoQoS), which otherwise parks a window that is not
+// in front on the efficiency cores. Programs running beside the game then no longer take its time slices: with the
+// processor busy the frame time stays even. Windows only; returns false where nothing was changed.
+bool set_process_priority(int level);
+
 }  // namespace sh::platform
