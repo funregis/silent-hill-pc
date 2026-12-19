@@ -56,11 +56,22 @@ jobs:
           fetch-depth: 0
 
       # Build tools only; no library of Homebrew is linked into the package.
-      # coreutils: the scripts expect the GNU sha256sum and nproc. glslang: the
-      # SPIR-V of renderer = vulkan (MoltenVK).
+      # coreutils: the scripts expect the GNU sha256sum, nproc and cp --parents.
+      # glslang: the SPIR-V of renderer = vulkan (MoltenVK). On the Intel runner
+      # Homebrew builds coreutils from its source and ftp.gnu.org often times
+      # out there: the source is then put in Homebrew's cache from a GNU mirror,
+      # and Homebrew still checks its hash.
       - name: Install build tools
         run: |
-          brew install ninja nasm coreutils glslang
+          brew install ninja nasm glslang
+          if ! brew install coreutils; then
+            url="$(brew info --json=v2 coreutils | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["formulae"][0]["urls"]["stable"]["url"])')"
+            file="$(brew --cache --build-from-source coreutils)"
+            for mirror in https://ftpmirror.gnu.org https://mirrors.ocf.berkeley.edu/gnu https://mirror.csclub.uwaterloo.ca/gnu; do
+              curl -fL --retry 3 --connect-timeout 20 -o "$file" "${url/https:\/\/ftp.gnu.org\/gnu/$mirror}" && break
+            done
+            brew install coreutils
+          fi
           echo "$(brew --prefix coreutils)/libexec/gnubin" >> "$GITHUB_PATH"
 
       - name: Cache dependency sources
